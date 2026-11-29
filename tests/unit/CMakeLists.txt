@@ -14,6 +14,7 @@ add_executable(TgeCoreUnitTests
 	test_event_system.cpp
 	test_exposure_curve.cpp
 	test_intersection.cpp
+	test_ktx2_format.cpp
 	test_normal_matrix.cpp
 	test_transform_decompose.cpp
 	test_command_args.cpp
@@ -50,6 +51,7 @@ target_link_libraries(TgeCoreUnitTests
 		Tge::Events
 		Tge::Exposure
 		Tge::Math
+		Tge::Model
 		Tge::Command
 		Tge::Logging
 		Tge::Lifecycle

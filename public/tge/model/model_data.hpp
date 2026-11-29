@@ -28,8 +28,9 @@ enum class ETextureUsage
 
 enum class ETextureCompression
 {
-	None,  // Uncompressed RGBA8
-	BC7    // BC7 block-compressed
+	None,    // Uncompressed RGBA8
+	BC7,     // BC7 block-compressed
+	ASTC4x4  // ASTC block-compressed, 4x4 texels a block
 };
 
 enum class ETextureFilter
