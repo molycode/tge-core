@@ -623,8 +623,9 @@ whenever something inside it changes and inotify never does; that something is r
 
 ### Process — `Tge::Process::`
 
-Child processes for Linux and Windows, which a program starts and lets run: none is ever stopped. Errors are
-`std::error_code`, and nothing is logged inside. `TgeCore` does not carry it; link `Tge::Process` by name. Only Linux
+Child processes for Linux and Windows, which a program starts and lets run. One is stopped only where it was started
+as one that may be, as a build's tools are and a game is not. Errors are `std::error_code`, and nothing is logged
+inside. `TgeCore` does not carry it; link `Tge::Process` by name. Only Linux
 and Windows build it.
 
 #### Children — `<tge/process/child_process.hpp>`, `<tge/process/output_file.hpp>`
@@ -643,6 +644,17 @@ std::optional<std::expected<Tge::Process::SExitStatus, std::error_code>> const e
 
 child.Terminate();                               // releases the handle; a child still running keeps running
 ```
+
+A child started with `.isStoppable = true` can be asked to end, with what it started:
+
+```cpp
+child.Stop();                                    // asks and never waits: TryGetExit says when the child has ended
+```
+
+Linux sends `SIGTERM` to the child's process group, which is its own since it leads a session: the child may see to
+its own first, and something it started into a group of its own is the child's to stop. Windows starts such a child
+in a job of its own and ends the job, with the code 1 and no chance to tidy up. Nothing is escalated: a child that
+takes no notice runs on. A child that was not started stoppable is never stopped, and `Terminate()` stops none.
 
 The program is a full path, a path relative to the working directory, or a bare name searched in `PATH`. The child's
 stdout and stderr go to the output file, or to the null device without one; its stdin is the null device, and it

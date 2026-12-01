@@ -16,7 +16,7 @@ All types live under `Tge::` with feature-based sub-namespaces:
 - `Tge::Math::` - GLM wrappers, transforms, intersections (Vec3, Mat4, STransform, SAABB, SFrustum)
 - `Tge::Threading::` - Job system (CJobGroup, CThreadPool, IJob) and an event loop for waiting (CEventLoop)
 - `Tge::IO::` - File, path, directory, binary streams (CFile, CPath, CDirectory); user folders, whole-file reads and atomic writes, folder watches (GetUserFolder, ReadWholeFile, WriteFileAtomically, IsBusy, CDirectoryWatch)
-- `Tge::Process::` - Child processes for Linux and Windows, started and seen to end, never stopped (CChildProcess, COutputFile, SProcessSpec, SExitStatus, IsRunnable, GetProgramPath)
+- `Tge::Process::` - Child processes for Linux and Windows, started and seen to end, and stopped only where started stoppable (CChildProcess, COutputFile, SProcessSpec, SExitStatus, IsRunnable, GetProgramPath)
 - `Tge::Command::` - Console command registration and dispatch (ICommandRegistry, ICommandGroup, gRegistry)
 - `Tge::Events::` - Typed publish/subscribe dispatch (ISystem, gEvents)
 - `Tge::Geometry::` - Mesh vocabulary (SVertex, SSkinVertex, SMorphDelta, EPrimitiveTopology)
@@ -50,7 +50,7 @@ All public headers use `<tge/...>` prefix:
 | TgeMath | STATIC | TgeBase, GLM | Math library |
 | TgeThreading | STATIC | TgeBase, TgeMemory | Job system, thread pool and event loop |
 | TgeIO | STATIC | TgeBase (shell32 and ole32 on Windows, TgeLogging and IDBFS on the web) | Files, paths, user folders and folder watches; Linux and Windows, and of it the web has `ReadWholeFile`, `WriteFileAtomically` and `GetUserFolder` |
-| TgeProcess | STATIC | TgeBase | Child processes: start them and see them end; Linux and Windows only, outside TgeCore, linked by name |
+| TgeProcess | STATIC | TgeBase | Child processes: start them, see them end, and stop one that was started stoppable; Linux and Windows only, outside TgeCore, linked by name |
 | TgeCommand | STATIC | TgeBase, TgeMemory, TgeLogging | Command registry: registration + dispatch, no frontend |
 | TgeInit | STATIC | TgeBase, TgeMemory, TgeThreading, TgeLogging, TgeCommand, TgeIO | Initialization/termination and the frame tick (`Tge::Update`) |
 | TgeProfiling | INTERFACE | TgeBase, TgeMemory, TgeThreading, Tracy (optional) | `TGE_PROFILE_*` markers; no-ops without a Tracy client target |
