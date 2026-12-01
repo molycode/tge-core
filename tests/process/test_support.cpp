@@ -16,6 +16,10 @@
 #include <windows.h>
 #elif defined(TGE_PLATFORM_LINUX)
 #include <cstdlib>
+#include <poll.h>
+#include <sys/syscall.h>
+#include <sys/types.h>
+#include <unistd.h>
 #else
 #error "Unsupported platform"
 #endif // defined(TGE_PLATFORM_WINDOWS)
@@ -131,6 +135,59 @@ std::optional<std::expected<SExitStatus, std::error_code>> WaitForExit(CChildPro
 	}
 
 	return exit;
+}
+
+//////////////////////////////////////////////////////////////////////////
+bool WaitForFile(std::filesystem::path const& path)
+{
+	auto const deadline{ std::chrono::steady_clock::now() + Patience };
+	std::error_code error{};
+
+	while (!std::filesystem::exists(path, error) && std::chrono::steady_clock::now() < deadline)
+	{
+		std::this_thread::sleep_for(PollInterval);
+	}
+
+	return std::filesystem::exists(path, error);
+}
+
+//////////////////////////////////////////////////////////////////////////
+// A hold on a process that is none of this one's children, taken while it runs: its end is then seen whatever becomes
+// of its id. Negative for no such process.
+intptr_t HoldProcess(uint32_t id)
+{
+#if defined(TGE_PLATFORM_WINDOWS)
+	HANDLE const process{ OpenProcess(SYNCHRONIZE, FALSE, static_cast<DWORD>(id)) };
+
+	return (process != nullptr) ? reinterpret_cast<intptr_t>(process) : intptr_t{ -1 };
+#elif defined(TGE_PLATFORM_LINUX)
+	return static_cast<intptr_t>(::syscall(SYS_pidfd_open, static_cast<pid_t>(id), 0));
+#else
+#error "Unsupported platform"
+#endif // defined(TGE_PLATFORM_WINDOWS)
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Lets go of the hold.
+bool WaitForHeldProcessToEnd(intptr_t hold, std::chrono::milliseconds patience)
+{
+	bool hasEnded{ false };
+
+#if defined(TGE_PLATFORM_WINDOWS)
+	HANDLE const process{ reinterpret_cast<HANDLE>(hold) };
+
+	hasEnded = WaitForSingleObject(process, static_cast<DWORD>(patience.count())) == WAIT_OBJECT_0;
+	CloseHandle(process);
+#elif defined(TGE_PLATFORM_LINUX)
+	pollfd waited{ static_cast<int>(hold), POLLIN, 0 };
+
+	hasEnded = ::poll(&waited, 1, static_cast<int>(patience.count())) == 1;
+	::close(static_cast<int>(hold));
+#else
+#error "Unsupported platform"
+#endif // defined(TGE_PLATFORM_WINDOWS)
+
+	return hasEnded;
 }
 
 //////////////////////////////////////////////////////////////////////////

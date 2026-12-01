@@ -26,13 +26,15 @@
 #include <fcntl.h>
 #include <io.h>
 #elif defined(TGE_PLATFORM_LINUX)
+#include <spawn.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #else
 #error "Unsupported platform"
 #endif // defined(TGE_PLATFORM_WINDOWS)
 
-// <report> [--print] [--exit=<code>] [--signal=<number>] [--probe=<number|stdout>:<path>] [--wait-for=<path>] -- [arguments...]
+// <report> [--print] [--exit=<code>] [--signal=<number>] [--probe=<number|stdout>:<path>] [--wait-for=<path>]
+// [--spawn=<report>] -- [arguments...]
 namespace
 {
 constexpr std::chrono::milliseconds PollInterval{ 10 };
@@ -131,14 +133,65 @@ void WaitFor(std::filesystem::path const& path)
 }
 
 //////////////////////////////////////////////////////////////////////////
+uint32_t GetOwnId()
+{
+#if defined(TGE_PLATFORM_WINDOWS)
+	return static_cast<uint32_t>(GetCurrentProcessId());
+#elif defined(TGE_PLATFORM_LINUX)
+	return static_cast<uint32_t>(::getpid());
+#else
+#error "Unsupported platform"
+#endif // defined(TGE_PLATFORM_WINDOWS)
+}
+
+//////////////////////////////////////////////////////////////////////////
+// A copy of this program, started the plain way a program starts another and left to itself: it writes its own
+// report and then waits for a file that never comes, until its patience ends.
+void Spawn(std::string_view report)
+{
+	std::string const never{ std::format("{}.never", report) };
+	std::string const waitFor{ std::format("--wait-for={}", never) };
+
+#if defined(TGE_PLATFORM_WINDOWS)
+	std::wstring self{};
+
+	self.resize(32768);
+	self.resize(GetModuleFileNameW(nullptr, self.data(), static_cast<DWORD>(self.size())));
+
+	std::wstring commandLine{ std::format(L"\"{}\" \"{}\" \"{}\"", self, FromUtf8(report).wstring(), FromUtf8(waitFor).wstring()) };
+	STARTUPINFOW startup{};
+	PROCESS_INFORMATION info{};
+
+	startup.cb = static_cast<DWORD>(sizeof(startup));
+
+	if (CreateProcessW(self.c_str(), commandLine.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &info) != FALSE)
+	{
+		CloseHandle(info.hThread);
+		CloseHandle(info.hProcess);
+	}
+#elif defined(TGE_PLATFORM_LINUX)
+	std::string const self{ "/proc/self/exe" };
+	std::string const reportArg{ report };
+	char* const argv[]{ const_cast<char*>(self.c_str()), const_cast<char*>(reportArg.c_str()), const_cast<char*>(waitFor.c_str()), nullptr };
+	pid_t pid{ 0 };
+
+	posix_spawn(&pid, self.c_str(), nullptr, nullptr, argv, environ);
+#else
+#error "Unsupported platform"
+#endif // defined(TGE_PLATFORM_WINDOWS)
+}
+
+//////////////////////////////////////////////////////////////////////////
 int Run(std::span<std::string const> args)
 {
 	std::error_code error{};
-	std::string report{ std::format("cwd {}\nstdin {}\n", ToUtf8(std::filesystem::current_path(error)), IsStdinNull() ? "null" : "other") };
+	std::string report{ std::format("cwd {}\nstdin {}\npid {}\n", ToUtf8(std::filesystem::current_path(error)), IsStdinNull() ? "null" : "other",
+		GetOwnId()) };
 	bool isPrinting{ false };
 	int signal{ 0 };
 	int exitCode{ 0 };
 	std::filesystem::path waitFor{};
+	std::string spawned{};
 	bool isOption{ true };
 
 #if defined(TGE_PLATFORM_LINUX)
@@ -175,6 +228,15 @@ int Run(std::span<std::string const> args)
 		{
 			waitFor = FromUtf8(arg.substr(11));
 		}
+		else if (arg.starts_with("--spawn="))
+		{
+			spawned = arg.substr(8);
+		}
+	}
+
+	if (!spawned.empty())
+	{
+		Spawn(spawned);
 	}
 
 	std::ofstream{ FromUtf8(args.front()), std::ios::binary } << report;

@@ -14,5 +14,6 @@ struct SProcessSpec final
 	std::vector<std::string> arguments{};
 	std::filesystem::path workingDir{};
 	COutputFile const* pOutput{ nullptr };
+	bool isStoppable{ false };
 };
 } // namespace Tge::Process

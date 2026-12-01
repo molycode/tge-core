@@ -4,6 +4,9 @@
 #include <tge/process/child_process.hpp>
 #include <tge/process/output_file.hpp>
 #include <tge/process/process_spec.hpp>
+#include <charconv>
+#include <chrono>
+#include <cstdint>
 #include <expected>
 #include <filesystem>
 #include <format>
@@ -293,6 +296,62 @@ TEST_F(CChildProcessTest, MissingProgramIsNotFound)
 
 	ASSERT_FALSE(started.has_value());
 	EXPECT_EQ(started.error(), std::errc::no_such_file_or_directory) << started.error().message();
+}
+
+//////////////////////////////////////////////////////////////////////////
+// What a build runner asks of the cmake it started when its user gives up.
+// Negative control: leave the stop out, and the child ends by itself with code 0 once its patience does.
+TEST_F(CChildProcessTest, StopEndsARunningChild)
+{
+	SProcessSpec spec{ MakeSpec({ std::format("--wait-for={}", ToUtf8(m_folder / "never")) }, {}) };
+
+	spec.isStoppable = true;
+	ASSERT_TRUE(m_child.Start(spec).has_value());
+	ASSERT_TRUE(WaitForFile(m_report));
+
+	std::expected<void, std::error_code> const stopped{ m_child.Stop() };
+
+	ASSERT_TRUE(stopped.has_value()) << stopped.error().message();
+
+	std::optional<std::expected<SExitStatus, std::error_code>> const exit{ WaitForExit(m_child) };
+
+	ASSERT_TRUE(exit.has_value() && exit->has_value());
+	EXPECT_FALSE((*exit)->code == 0 && (*exit)->signal.empty()) << "the child ended as if nothing had been asked of it";
+}
+
+//////////////////////////////////////////////////////////////////////////
+// A cmake that is stopped has a ninja, and that has compilers. The child here starts a copy of itself the plain way,
+// which is then no child of this process and is watched by a hold taken on it before the stop.
+// Negative control: ask the child alone, and what it started waits out its own patience, twice what is given it here.
+TEST_F(CChildProcessTest, StopEndsWhatTheChildStarted)
+{
+	std::filesystem::path const startedReport{ m_folder / "started.txt" };
+	SProcessSpec spec{ MakeSpec({ std::format("--spawn={}", ToUtf8(startedReport)), std::format("--wait-for={}", ToUtf8(m_folder / "never")) }, {}) };
+
+	spec.isStoppable = true;
+	ASSERT_TRUE(m_child.Start(spec).has_value());
+	ASSERT_TRUE(WaitForFile(startedReport));
+
+	uint32_t startedId{ 0 };
+
+	// The report is there before it is all written.
+	for (auto const deadline{ std::chrono::steady_clock::now() + Patience }; startedId == 0 && std::chrono::steady_clock::now() < deadline;)
+	{
+		std::string const written{ FindReportValue(ReadText(startedReport), "pid") };
+
+		std::from_chars(written.data(), written.data() + written.size(), startedId);
+	}
+
+	ASSERT_NE(startedId, 0u);
+	ASSERT_NE(startedId, m_child.GetId());
+
+	intptr_t const hold{ HoldProcess(startedId) };
+
+	ASSERT_GE(hold, 0);
+	ASSERT_TRUE(m_child.Stop().has_value());
+
+	EXPECT_TRUE(WaitForHeldProcessToEnd(hold, std::chrono::duration_cast<std::chrono::milliseconds>(Patience) / 2));
+	EXPECT_TRUE(WaitForExit(m_child).has_value());
 }
 
 #if defined(TGE_PLATFORM_WINDOWS)

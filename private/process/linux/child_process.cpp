@@ -21,6 +21,7 @@ namespace Tge::Process
 struct SNativeChildProcess final
 {
 	pid_t pid{ 0 };
+	bool isStoppable{ false };
 	bool hasEnded{ false };
 };
 
@@ -144,6 +145,7 @@ std::expected<void, std::error_code> CChildProcess::Start(SProcessSpec const& sp
 
 	if (error == std::error_code{})
 	{
+		pProcess->isStoppable = spec.isStoppable;
 		m_pProcess = std::move(pProcess);
 	}
 
@@ -155,6 +157,17 @@ std::expected<void, std::error_code> CChildProcess::Start(SProcessSpec const& sp
 void CChildProcess::Terminate()
 {
 	m_pProcess.reset();
+}
+
+//////////////////////////////////////////////////////////////////////////
+// The child leads a session of its own, so its id is its process group's as well: what it started and left in that
+// group is asked with it. Asked and not waited for: the child may take its time, or see to its own first.
+std::expected<void, std::error_code> CChildProcess::Stop()
+{
+	TGE_ASSERT(m_pProcess != nullptr && !m_pProcess->hasEnded, "No running child to stop");
+	TGE_ASSERT(m_pProcess->isStoppable, "Child was not started stoppable");
+
+	return (::kill(-m_pProcess->pid, SIGTERM) == 0) ? std::expected<void, std::error_code>{} : std::unexpected{ GetLastSystemError() };
 }
 
 //////////////////////////////////////////////////////////////////////////

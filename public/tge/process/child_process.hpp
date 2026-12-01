@@ -23,6 +23,7 @@ public:
 	std::expected<void, std::error_code> Start(SProcessSpec const& spec);
 	void Terminate();
 
+	std::expected<void, std::error_code> Stop();
 	std::optional<std::expected<SExitStatus, std::error_code>> TryGetExit();
 	uint32_t GetId() const;
 

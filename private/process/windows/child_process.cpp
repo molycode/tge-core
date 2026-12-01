@@ -25,6 +25,7 @@ namespace Tge::Process
 struct SNativeChildProcess final
 {
 	HANDLE process{ nullptr };
+	HANDLE job{ nullptr };  // of a child started stoppable: it and what it starts are in it
 	DWORD id{ 0 };
 	bool hasEnded{ false };
 };
@@ -192,9 +193,10 @@ std::expected<std::filesystem::path, std::error_code> ResolveProgram(std::filesy
 
 //////////////////////////////////////////////////////////////////////////
 // Only the child's own standard handles are inherited, so nothing else the caller holds open, a socket say, reaches
-// it. Those must be inheritable, and the list refuses a handle named twice.
+// it. Those must be inheritable, and the list refuses a handle named twice. A stoppable child is started inside a job
+// of its own, which whatever it starts is in too.
 std::error_code CreateChild(SNativeChildProcess& child, std::filesystem::path const& program, std::span<std::string const> arguments,
-	std::filesystem::path const& workingDir, HANDLE output)
+	std::filesystem::path const& workingDir, HANDLE output, bool isStoppable)
 {
 	SECURITY_ATTRIBUTES inheritable{ static_cast<DWORD>(sizeof(SECURITY_ATTRIBUTES)), nullptr, TRUE };
 	HANDLE const nul{ CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &inheritable, OPEN_EXISTING,
@@ -204,6 +206,14 @@ std::error_code CreateChild(SNativeChildProcess& child, std::filesystem::path co
 	std::vector<std::byte> listBuffer{};
 	LPPROC_THREAD_ATTRIBUTE_LIST pList{ nullptr };
 	std::vector<HANDLE> inherited{};
+	HANDLE job{ nullptr };
+	DWORD const numAttributes{ isStoppable ? 2u : 1u };
+
+	if (error == std::error_code{} && isStoppable)
+	{
+		job = CreateJobObjectW(nullptr, nullptr);
+		error = (job != nullptr) ? std::error_code{} : GetLastSystemError();
+	}
 
 	if (error == std::error_code{} && output != INVALID_HANDLE_VALUE
 		&& DuplicateHandle(GetCurrentProcess(), output, GetCurrentProcess(), &childOutput, 0, TRUE, DUPLICATE_SAME_ACCESS) == FALSE)
@@ -215,10 +225,10 @@ std::error_code CreateChild(SNativeChildProcess& child, std::filesystem::path co
 	{
 		SIZE_T listSize{ 0 };
 
-		InitializeProcThreadAttributeList(nullptr, 1, 0, &listSize);
+		InitializeProcThreadAttributeList(nullptr, numAttributes, 0, &listSize);
 		listBuffer.resize(listSize);
 
-		if (InitializeProcThreadAttributeList(reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(listBuffer.data()), 1, 0, &listSize) != FALSE)
+		if (InitializeProcThreadAttributeList(reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(listBuffer.data()), numAttributes, 0, &listSize) != FALSE)
 		{
 			pList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(listBuffer.data());
 		}
@@ -243,6 +253,12 @@ std::error_code CreateChild(SNativeChildProcess& child, std::filesystem::path co
 		}
 	}
 
+	if (error == std::error_code{} && isStoppable
+		&& UpdateProcThreadAttribute(pList, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST, &job, sizeof(HANDLE), nullptr, nullptr) == FALSE)
+	{
+		error = GetLastSystemError();
+	}
+
 	if (error == std::error_code{})
 	{
 		std::wstring commandLine{ ToWide(BuildCommandLine(ToUtf8(program), arguments)) };
@@ -263,6 +279,7 @@ std::error_code CreateChild(SNativeChildProcess& child, std::filesystem::path co
 		{
 			CloseHandle(info.hThread);
 			child.process = info.hProcess;
+			child.job = std::exchange(job, nullptr);
 			child.id = info.dwProcessId;
 		}
 		else
@@ -286,7 +303,29 @@ std::error_code CreateChild(SNativeChildProcess& child, std::filesystem::path co
 		CloseHandle(nul);
 	}
 
+	if (job != nullptr)
+	{
+		CloseHandle(job);
+	}
+
 	return error;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// The job has no limit that ends its processes with it, so letting go of it leaves them running.
+void ReleaseHandles(SNativeChildProcess& child)
+{
+	if (child.process != nullptr)
+	{
+		CloseHandle(child.process);
+		child.process = nullptr;
+	}
+
+	if (child.job != nullptr)
+	{
+		CloseHandle(child.job);
+		child.job = nullptr;
+	}
 }
 } // namespace
 
@@ -310,7 +349,7 @@ std::expected<void, std::error_code> CChildProcess::Start(SProcessSpec const& sp
 	std::expected<std::filesystem::path, std::error_code> const program{ (error == std::error_code{}) ? ResolveProgram(spec.program, workingDir)
 		: std::expected<std::filesystem::path, std::error_code>{ std::unexpected{ error } } };
 
-	error = program.has_value() ? CreateChild(*pProcess, *program, spec.arguments, workingDir, output) : program.error();
+	error = program.has_value() ? CreateChild(*pProcess, *program, spec.arguments, workingDir, output, spec.isStoppable) : program.error();
 
 	if (error == std::error_code{})
 	{
@@ -324,12 +363,23 @@ std::expected<void, std::error_code> CChildProcess::Start(SProcessSpec const& sp
 // A child still running keeps running.
 void CChildProcess::Terminate()
 {
-	if (m_pProcess != nullptr && m_pProcess->process != nullptr)
+	if (m_pProcess != nullptr)
 	{
-		CloseHandle(m_pProcess->process);
+		ReleaseHandles(*m_pProcess);
 	}
 
 	m_pProcess.reset();
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Ended and not asked: the child has a hidden console of its own, which no Ctrl+Break of the caller's reaches. The
+// child and what it started end with the code 1.
+std::expected<void, std::error_code> CChildProcess::Stop()
+{
+	TGE_ASSERT(m_pProcess != nullptr && !m_pProcess->hasEnded, "No running child to stop");
+	TGE_ASSERT(m_pProcess->job != nullptr, "Child was not started stoppable");
+
+	return (TerminateJobObject(m_pProcess->job, 1) != FALSE) ? std::expected<void, std::error_code>{} : std::unexpected{ GetLastSystemError() };
 }
 
 //////////////////////////////////////////////////////////////////////////
@@ -356,8 +406,7 @@ std::optional<std::expected<SExitStatus, std::error_code>> CChildProcess::TryGet
 
 	if (result.has_value())
 	{
-		CloseHandle(m_pProcess->process);
-		m_pProcess->process = nullptr;
+		ReleaseHandles(*m_pProcess);
 	}
 
 	m_pProcess->hasEnded = result.has_value();
