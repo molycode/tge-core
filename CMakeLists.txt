@@ -362,6 +362,14 @@ if(CMAKE_SYSTEM_NAME MATCHES "^(Linux|Windows)$")
 	add_library(TgeProcess STATIC ${TgeProcess_FILES})
 	add_library(Tge::Process ALIAS TgeProcess)
 
+	if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
+		target_sources(TgeProcess PRIVATE private/process/windows/child_process.cpp)
+	elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+		target_sources(TgeProcess PRIVATE private/process/linux/child_process.cpp)
+	else()
+		message(FATAL_ERROR "TgeProcess: no child process for ${CMAKE_SYSTEM_NAME}")
+	endif()
+
 	target_link_libraries(TgeProcess
 		PUBLIC Tge::Base
 	)
