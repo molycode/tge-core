@@ -11,6 +11,7 @@ Design documents in `docs/`: `modular-architecture.md` (the pool's charter), `ru
 ### Namespace Structure
 All types live under `Tge::` with feature-based sub-namespaces:
 - `Tge::` - Base utilities (SNoCopyNoMove, SColor, FatalError, gLog)
+- `Tge::` - GUIDs: 128 bits that name one thing for good, a kind of thing an alias with a tag of its own so that one kind's is not taken for another's (`SGuid<TTag>`, `ToString`, `FromString`, `IsValid`), drawn at random (`GenerateGuid`, version 4) or derived of a name, the same wherever it is asked (`DeriveGuid`, version 5)
 - `Tge::Logging::` - Log system (CLog, CLogSystem, ELogLevel)
 - `Tge::Memory::` - Allocators, tracking (CLinearAllocator, CPoolAllocator, etc.)
 - `Tge::Math::` - GLM wrappers, transforms, intersections (Vec3, Mat4, STransform, SAABB, SFrustum)
