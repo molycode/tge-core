@@ -242,6 +242,7 @@ for artifact in lib/cmake/TgeCore/TgeCoreConfig.cmake \
                 include/tge/model/animation_data.hpp \
                 include/tge/assets/asset_provider.hpp \
                 include/tge/assets/asset_guid.hpp \
+                include/tge/guid.hpp \
                 include/tge/assets/image.hpp \
                 include/tge/assets/settings.hpp \
                 include/tge/assets/module_id.hpp \
