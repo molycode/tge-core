@@ -119,6 +119,7 @@ struct SMaterialData final
 	uint32_t sheenColorTextureIndex{ InvalidIndex };         // KHR_materials_sheen (RGB channels)
 	uint32_t sheenRoughnessTextureIndex{ InvalidIndex };     // KHR_materials_sheen (A channel)
 	uint32_t thicknessTextureIndex{ InvalidIndex };          // KHR_materials_volume (G channel)
+	uint32_t heightTextureIndex{ InvalidIndex };             // TGE_materials_height (R channel)
 
 	// Per-texture transforms (glTF KHR_texture_transform)
 	Material::STextureTransform baseColorTransform;
@@ -140,6 +141,7 @@ struct SMaterialData final
 	Material::STextureTransform sheenColorTransform;
 	Material::STextureTransform sheenRoughnessTransform;
 	Material::STextureTransform thicknessTransform;
+	Material::STextureTransform heightTransform;
 };
 
 // One cluster (meshlet) of a mesh's index range, produced by meshlet_builder. firstIndex is LOCAL

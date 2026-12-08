@@ -26,6 +26,7 @@ enum class ETextureSlot : uint8_t
 	Thickness,
 	Specular,
 	DiffuseTransmission,
-	DiffuseTransmissionColor
+	DiffuseTransmissionColor,
+	Height
 };
 } // namespace Tge::Material

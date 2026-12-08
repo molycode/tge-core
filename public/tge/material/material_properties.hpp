@@ -86,11 +86,14 @@ struct SMaterialProperties final
 	float iridescenceThicknessMinimum{ 100.0f };  // nanometers
 	float iridescenceThicknessMaximum{ 400.0f };  // nanometers
 
+	// TGE_materials_height extension: how far under the surface the height map's lowest texel lies, in metres
+	float heightScale{ 0.0f };
+
 	float pointSize{ PointSize };  // pixels, POINTS topology only
 
 	bool operator==(SMaterialProperties const&) const = default;
 };
 
 // Size only: at this field count per-offset pins would be noise, so a same-size reorder still passes here.
-static_assert(sizeof(SMaterialProperties) == 180 && alignof(SMaterialProperties) == 4);
+static_assert(sizeof(SMaterialProperties) == 184 && alignof(SMaterialProperties) == 4);
 } // namespace Tge::Material
