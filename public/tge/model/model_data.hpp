@@ -12,6 +12,7 @@
 #include <tge/light/light.hpp>
 #include <tge/probe/adjustment_volume.hpp>
 #include <tge/particles/emitter.hpp>
+#include <memory>
 #include <vector>
 #include <string>
 #include <cstddef>
@@ -60,13 +61,24 @@ struct SSamplerSettings final
 	bool operator==(SSamplerSettings const&) const = default;
 };
 
-struct STextureData final
+// An image's pixels, which every texture of every model that shows the image shares.
+struct STexturePixels final
 {
 	// mipLevels[0] = mip firstResidentMip; mipLevels[1] = mip firstResidentMip+1; etc.
 	// PNG/JPG: firstResidentMip=0, mipLevels[0] is the full-resolution image.
 	// KTX2:    firstResidentMip>=0, only the low-res mip tail is loaded initially.
 	std::vector<std::vector<unsigned char>> mipLevels;
-	uint32_t firstResidentMip{ 0 };  // Mip number that mipLevels[0] corresponds to
+	// Raw compressed KTX2 bytes retained for on-demand high-res mip loading.
+	// Non-empty only when firstResidentMip > 0 (mip streaming is active for this texture).
+	// Required for embedded textures (GLB) that cannot be re-read from a path.
+	std::vector<uint8_t> ktx2RawBytes;
+};
+
+struct STextureData final
+{
+	// Null once a renderer has what it needs of them, and where none could be read.
+	std::shared_ptr<STexturePixels const> pixels;
+	uint32_t firstResidentMip{ 0 };  // Mip number that pixels->mipLevels[0] corresponds to
 	uint32_t totalMipCount{ 0 };     // Full mip chain length (including not-yet-loaded mips)
 	uint32_t width{ 0 };             // Full-resolution (mip 0) width
 	uint32_t height{ 0 };            // Full-resolution (mip 0) height
@@ -77,10 +89,6 @@ struct STextureData final
 	// is derived from usage at upload time so the two can never desync.
 	ETextureCompression compression{ ETextureCompression::None };
 	SSamplerSettings samplerSettings;
-	// Raw compressed KTX2 bytes retained for on-demand high-res mip loading.
-	// Non-empty only when firstResidentMip > 0 (mip streaming is active for this texture).
-	// Required for embedded textures (GLB) that cannot be re-read from a path.
-	std::vector<uint8_t> ktx2RawBytes;
 };
 
 struct SMaterialData final
