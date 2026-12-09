@@ -19,10 +19,16 @@ TEST(Ktx2FormatTest, Astc4x4IsAstc4x4InEitherColourSpace)
 }
 
 //////////////////////////////////////////////////////////////////////////
-// RGBA8 in either colour space, a Basis payload's 0, and the neighbours ASTC 5x4 and BC6H.
+TEST(Ktx2FormatTest, Bc4UnormIsBc4)
+{
+	EXPECT_EQ(CompressionOfKtx2Format(Tge::Model::VkFormatBc4Unorm), ETextureCompression::BC4);
+}
+
+//////////////////////////////////////////////////////////////////////////
+// RGBA8 in either colour space, a Basis payload's 0, the neighbours ASTC 5x4 and BC6H, and BC4's signed form.
 TEST(Ktx2FormatTest, AnyOtherFormatIsReadAsRgba8)
 {
-	for (uint32_t const vkFormat : { 37u, 43u, 0u, 159u, 144u })
+	for (uint32_t const vkFormat : { 37u, 43u, 0u, 159u, 144u, 140u })
 	{
 		EXPECT_EQ(CompressionOfKtx2Format(vkFormat), ETextureCompression::None) << vkFormat;
 	}

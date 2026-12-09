@@ -29,9 +29,10 @@ enum class ETextureUsage
 
 enum class ETextureCompression
 {
-	None,    // Uncompressed RGBA8
+	None,    // Uncompressed: RGBA8, or R8 where the texture holds one channel
 	BC7,     // BC7 block-compressed
-	ASTC4x4  // ASTC block-compressed, 4x4 texels a block
+	ASTC4x4, // ASTC block-compressed, 4x4 texels a block
+	BC4      // BC4 block-compressed: one channel, 4x4 texels in 8 bytes
 };
 
 enum class ETextureFilter
@@ -82,10 +83,11 @@ struct STextureData final
 	uint32_t totalMipCount{ 0 };     // Full mip chain length (including not-yet-loaded mips)
 	uint32_t width{ 0 };             // Full-resolution (mip 0) width
 	uint32_t height{ 0 };            // Full-resolution (mip 0) height
+	// 1 where the texture holds one channel alone, which a sampler reads as (r, 0, 0, 1).
 	uint32_t channels{ 0 };
 	std::string sourcePath;
 	ETextureUsage usage{ ETextureUsage::Color };
-	// Compression is the only stored pixel-format axis; color space (sRGB vs linear)
+	// Compression and channels are the stored pixel format; color space (sRGB vs linear)
 	// is derived from usage at upload time so the two can never desync.
 	ETextureCompression compression{ ETextureCompression::None };
 	SSamplerSettings samplerSettings;
