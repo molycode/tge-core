@@ -1,6 +1,8 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
+#include <utility>
 
 namespace Tge::Material
 {
@@ -29,4 +31,6 @@ enum class ETextureSlot : uint8_t
 	DiffuseTransmissionColor,
 	Height
 };
+
+inline constexpr size_t NumTextureSlots{ std::to_underlying(ETextureSlot::Height) + 1u };
 } // namespace Tge::Material

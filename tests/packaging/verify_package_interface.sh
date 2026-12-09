@@ -239,6 +239,7 @@ for artifact in lib/cmake/TgeCore/TgeCoreConfig.cmake \
                 include/tge/surface/native_window.hpp \
                 include/tge/ui_draw/draw_data.hpp \
                 include/tge/model/model_data.hpp \
+                include/tge/model/material_slots.hpp \
                 include/tge/model/animation_data.hpp \
                 include/tge/assets/asset_provider.hpp \
                 include/tge/assets/asset_guid.hpp \
