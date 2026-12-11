@@ -142,8 +142,19 @@ printf 'cmake      %s (%s)\ntoolchain  %s\n%-10s %s\ndeps       %s\n' \
 	"${FOUND_CMAKE}" "${CMAKE}" "${TOOLCHAIN_REL}" \
 	"${COMPILER_VAR}" "${!COMPILER_VAR}" "${DEPENDENCY_ROOT}"
 
-rm -rf "${WORK_DIR}"
+# Removed whole, so only where a gate made it: a path given by mistake can be a checkout.
+readonly WORK_DIR_MARKER="${WORK_DIR}/.tge-gate-work-dir"
+
+if [ -f "${WORK_DIR_MARKER}" ]; then
+	rm -rf "${WORK_DIR}"
+elif [ -e "${WORK_DIR}" ] && ! rmdir "${WORK_DIR}" 2>/dev/null; then
+	printf 'FATAL: "%s" exists and no gate made it, so it is left alone. Name another work dir.\n' \
+		"${WORK_DIR}" >&2
+	exit 1
+fi
+
 mkdir -p "${WORK_DIR}"
+: > "${WORK_DIR_MARKER}"
 
 ##############################################################################
 step "1. Install googletest into a prefix of its own"
