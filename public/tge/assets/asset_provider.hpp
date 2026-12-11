@@ -19,6 +19,11 @@ public:
 	// Shared while any copy lives, then evicted. Non-const because a renderer moves the pixels out during upload.
 	virtual std::shared_ptr<Model::SModelData> LoadModel(std::string_view filePath) = 0;
 
+	// The model as its files are now: what LoadModel hands out where none of them was written since it was read, else one
+	// read anew, which LoadModel hands out from then on. Why not, with nothing changed, where a file it was read from
+	// cannot be read now.
+	virtual std::expected<std::shared_ptr<Model::SModelData>, std::string> ReloadModel(std::string_view filePath) = 0;
+
 	// Writes the asset's sidecar .meta the first time it is asked.
 	virtual SAssetGuid GetAssetGuid(std::string_view filePath) = 0;
 

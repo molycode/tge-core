@@ -561,7 +561,8 @@ uint32_t val = reader.Read<uint32_t>();
 
 What follows is newer: errors are `std::error_code`, compared with `std::errc`, paths are
 `std::filesystem::path`, nothing throws or logs, and it runs on Linux and Windows. Of all of `Tge::IO` the web
-has `GetUserFolder`, `ReadWholeFile` and `WriteFileAtomically`, on the file system in the browser's memory.
+has `GetUserFolder`, `ReadWholeFile`, `WriteFileAtomically` and `GetFileStamp`, on the file system in the browser's
+memory.
 
 #### User folders — `<tge/io/get_user_folder.hpp>`
 
@@ -592,6 +593,10 @@ beside the target, flushes it and renames it over the target, so neither a crash
 symlinked target stays linked, and on Linux and the web it keeps its mode. On Windows the rename replaces a target that a virus
 scanner or an indexer holds open with delete sharing; one held without it fails, and so does a read-only one. The
 replacement takes the folder's permissions there.
+
+`GetFileStamp(path)` (`<tge/io/get_file_stamp.hpp>`) is another number once the file was written again, made of its write
+time and its size, and 0 where there is no file. Taken just before a file is read, it says later whether what was read is
+still what the file holds.
 
 `IsBusy(error)` says another process holds a file, worth trying again shortly. Windows refuses that way to rename a
 folder while any file inside it is open, which a virus scanner does right after the files are written. Linux never
@@ -679,5 +684,5 @@ however it was started.
 | `Tge::Memory::` | Allocators, tracking, `CategoryId`, `CScopedCategory` |
 | `Tge::Math::` | Types, constants, functions, `CTransform`, `CAABB`, intersection tests |
 | `Tge::Threading::` | `CJobGroup`, `IJob`, `CMpscQueue`, `EJobPriority` |
-| `Tge::IO::` | `CFile`, `CPath`, `CDirectory`, `CBinaryReader`, `CBinaryWriter`, `GetUserFolder`, `ReadWholeFile`, `WriteFileAtomically`, `IsBusy`, `CDirectoryWatch` |
+| `Tge::IO::` | `CFile`, `CPath`, `CDirectory`, `CBinaryReader`, `CBinaryWriter`, `GetUserFolder`, `ReadWholeFile`, `WriteFileAtomically`, `GetFileStamp`, `IsBusy`, `CDirectoryWatch` |
 | `Tge::Process::` | `CChildProcess`, `COutputFile`, `SProcessSpec`, `SExitStatus`, `IsRunnable`, `GetProgramPath` |

@@ -86,6 +86,8 @@ struct STextureData final
 	// 1 where the texture holds one channel alone, which a sampler reads as (r, 0, 0, 1).
 	uint32_t channels{ 0 };
 	std::string sourcePath;
+	// Another number where its pixels are of a file written since; 0 where nobody asked.
+	uint64_t stamp{ 0u };
 	ETextureUsage usage{ ETextureUsage::Color };
 	// Compression and channels are the stored pixel format; color space (sRGB vs linear)
 	// is derived from usage at upload time so the two can never desync.
@@ -243,6 +245,14 @@ struct SSkinData final
 	std::vector<Math::Mat4> inverseBindMatrices;
 };
 
+// A file a model was read from, or was to be and could not.
+struct SModelFile final
+{
+	std::string path;          // as its reader spelled it
+	uint64_t    stamp{ 0u };   // IO::GetFileStamp from just before it was read
+	bool        isRead{ false };
+};
+
 struct SModelData final
 {
 	std::vector<SMeshData> meshes;
@@ -264,5 +274,9 @@ struct SModelData final
 	uint32_t                           defaultSceneIndex{ 0u };
 
 	std::string sourcePath;
+
+	std::vector<SModelFile> files;
+	// Of them all: another number once any was written again.
+	uint64_t stamp{ 0u };
 };
 } // namespace Tge::Model

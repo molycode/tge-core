@@ -16,7 +16,7 @@ All types live under `Tge::` with feature-based sub-namespaces:
 - `Tge::Memory::` - Allocators, tracking (CLinearAllocator, CPoolAllocator, etc.)
 - `Tge::Math::` - GLM wrappers, transforms, intersections (Vec3, Mat4, STransform, SAABB, SFrustum)
 - `Tge::Threading::` - Job system (CJobGroup, CThreadPool, IJob) and an event loop for waiting (CEventLoop)
-- `Tge::IO::` - File, path, directory, binary streams (CFile, CPath, CDirectory); user folders, whole-file reads and atomic writes, folder watches (GetUserFolder, ReadWholeFile, WriteFileAtomically, IsBusy, CDirectoryWatch)
+- `Tge::IO::` - File, path, directory, binary streams (CFile, CPath, CDirectory); user folders, whole-file reads and atomic writes, a file's stamp, folder watches (GetUserFolder, ReadWholeFile, WriteFileAtomically, GetFileStamp, IsBusy, CDirectoryWatch)
 - `Tge::Process::` - Child processes for Linux and Windows, started and seen to end, and stopped only where started stoppable (CChildProcess, COutputFile, SProcessSpec, SExitStatus, IsRunnable, GetProgramPath)
 - `Tge::Command::` - Console command registration and dispatch (ICommandRegistry, ICommandGroup, gRegistry)
 - `Tge::Events::` - Typed publish/subscribe dispatch (ISystem, gEvents)
@@ -50,7 +50,7 @@ All public headers use `<tge/...>` prefix:
 | TgeMemory | STATIC | TgeBase, TgeLogging, rpmalloc (with the global allocator) | Memory allocators and tracking |
 | TgeMath | STATIC | TgeBase, GLM | Math library |
 | TgeThreading | STATIC | TgeBase, TgeMemory | Job system, thread pool and event loop |
-| TgeIO | STATIC | TgeBase (shell32 and ole32 on Windows, TgeLogging and IDBFS on the web) | Files, paths, user folders and folder watches; Linux and Windows, and of it the web has `ReadWholeFile`, `WriteFileAtomically` and `GetUserFolder` |
+| TgeIO | STATIC | TgeBase (shell32 and ole32 on Windows, TgeLogging and IDBFS on the web) | Files, paths, user folders and folder watches; Linux and Windows, and of it the web has `ReadWholeFile`, `WriteFileAtomically`, `GetFileStamp` and `GetUserFolder` |
 | TgeProcess | STATIC | TgeBase | Child processes: start them, see them end, and stop one that was started stoppable; Linux and Windows only, outside TgeCore, linked by name |
 | TgeCommand | STATIC | TgeBase, TgeMemory, TgeLogging | Command registry: registration + dispatch, no frontend |
 | TgeInit | STATIC | TgeBase, TgeMemory, TgeThreading, TgeLogging, TgeCommand, TgeIO | Initialization/termination and the frame tick (`Tge::Update`) |
@@ -98,6 +98,11 @@ implements `IAssetProvider`, publishes `gAssetProvider` and reports `Assets::gMo
 consumer declares that id Required and orders after the provider without naming it. It stays out of the umbrella
 because linking it states that the app composes a provider, and the edge table is measured from link lines.
 
+**A model says which files it was read from and when each was written** (`SModelData::files`, `stamp`, and an image's
+`STextureData::stamp`; 2026-12-11), the missing ones too, and `IAssetProvider::ReloadModel` reads it again where one of
+them was written since. A renderer keys what it keeps of a model by path and stamp, so the model before and the one
+after are two, drawn side by side until a host puts one in the other's place.
+
 The package also ships `cmake/external.cmake`: `tge_suppress_external_warnings(target)` and
 `tge_suppress_external_warnings_in_directory(dir)` give a consumer's vendored dependencies `-w`, whether it vendors
 core or finds it as a package.
@@ -139,8 +144,8 @@ cmake --build --preset linux-gcc_16-debug
 which chain-loads emsdk's toolchain from `TGE_EMSDK_PATH` (or `EMSDK`); a user preset sets the path.
 - **Platform code is a file per platform**, picked in CMake (`posix/`, `windows/`, `linux/`, `web/` beside the shared
   file), never `#ifdef`s in shared code; likewise the thread variants (`thread_support/threads.cpp`, `none.cpp`).
-- **Not built for the web yet**: TgeProcess, the event loop and all of TgeIO but `ReadWholeFile`, `WriteFileAtomically`
-  and `GetUserFolder` (nothing there uses the rest); rpmalloc never (`TGE_ENABLE_GLOBAL_ALLOCATOR` defaults off there
+- **Not built for the web yet**: TgeProcess, the event loop and all of TgeIO but `ReadWholeFile`, `WriteFileAtomically`,
+  `GetFileStamp` and `GetUserFolder` (nothing there uses the rest); rpmalloc never (`TGE_ENABLE_GLOBAL_ALLOCATOR` defaults off there
   and refuses on).
 - **JavaScript glue is a library of its target** (`private/io/web/user_folders.js`), named by the target's link options and
   installed beside the package's CMake files. It overrides `IDBFS.queuePersist`, Emscripten's own: an emsdk that

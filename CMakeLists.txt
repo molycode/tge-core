@@ -270,9 +270,11 @@ if(CMAKE_SYSTEM_NAME MATCHES "^(Linux|Windows|Emscripten)$")
 			private/io/default_user_folder.hpp
 			private/io/environment_path.hpp
 			private/io/flush_user_folders.hpp
+			private/io/get_file_stamp.cpp
 			private/io/get_user_folder.cpp
 			private/io/resolve_link.cpp
 			private/io/resolve_link.hpp
+			public/tge/io/get_file_stamp.hpp
 			public/tge/io/get_user_folder.hpp
 			public/tge/io/read_whole_file.hpp
 			public/tge/io/user_folder.hpp
