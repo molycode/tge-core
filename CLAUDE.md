@@ -151,9 +151,9 @@ which chain-loads emsdk's toolchain from `TGE_EMSDK_PATH` (or `EMSDK`); a user p
   installed beside the package's CMake files. It overrides `IDBFS.queuePersist`, Emscripten's own: an emsdk that
   renames it fails `TgeCoreUserFolders*`.
 - **The suites run under Node** (`node <suite>.js`, or ctest through Emscripten's emulator), against a googletest
-  built with the same toolchain and thread setting. Threadless: Unit 91 (the six tests that start threads and the four of
-  the native frame loop have files of their own), ZeroWorker 3 and IO 17; threaded: Unit 97, Threading 16 (no event loop
-  tests), ZeroWorker 3 and IO 17.
+  built with the same toolchain and thread setting. Threadless: Unit 106 (the six tests that start threads and the four of
+  the native frame loop have files of their own), ZeroWorker 3 and IO 21; threaded: Unit 112, Threading 16 (no event loop
+  tests), ZeroWorker 3 and IO 21.
 - **`tests/frame_loop` and `tests/user_folders` are programs, not suites**: a browser's frames come once `main` has returned,
   so the exit status is the result. The second runs again and again over one store, each run a page load, against an
   IndexedDB of the test's own (Node has none); Firefox was driven by hand on 2026-11-25.
