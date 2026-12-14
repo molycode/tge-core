@@ -14,6 +14,7 @@ add_executable(TgeCoreUnitTests
 	test_event_system.cpp
 	test_exposure_curve.cpp
 	test_guid.cpp
+	test_hash_name.cpp
 	test_intersection.cpp
 	test_ktx2_format.cpp
 	test_normal_matrix.cpp

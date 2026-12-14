@@ -10,7 +10,7 @@ Design documents in `docs/`: `modular-architecture.md` (the pool's charter), `ru
 
 ### Namespace Structure
 All types live under `Tge::` with feature-based sub-namespaces:
-- `Tge::` - Base utilities (SNoCopyNoMove, SColor, FatalError, gLog)
+- `Tge::` - Base utilities (SNoCopyNoMove, SColor, FatalError, gLog) and the hash of a name, the same in every build and so fit to save (`HashName`, FNV-1a of 32 or 64 bits)
 - `Tge::` - GUIDs: 128 bits that name one thing for good, a kind of thing an alias with a tag of its own so that one kind's is not taken for another's (`SGuid<TTag>`, `ToString`, `FromString`, `IsValid`), drawn at random (`GenerateGuid`, version 4) or derived of a name, the same wherever it is asked (`DeriveGuid`, version 5)
 - `Tge::Logging::` - Log system (CLog, CLogSystem, ELogLevel)
 - `Tge::Memory::` - Allocators, tracking (CLinearAllocator, CPoolAllocator, etc.)
@@ -151,8 +151,8 @@ which chain-loads emsdk's toolchain from `TGE_EMSDK_PATH` (or `EMSDK`); a user p
   installed beside the package's CMake files. It overrides `IDBFS.queuePersist`, Emscripten's own: an emsdk that
   renames it fails `TgeCoreUserFolders*`.
 - **The suites run under Node** (`node <suite>.js`, or ctest through Emscripten's emulator), against a googletest
-  built with the same toolchain and thread setting. Threadless: Unit 106 (the six tests that start threads and the four of
-  the native frame loop have files of their own), ZeroWorker 3 and IO 21; threaded: Unit 112, Threading 16 (no event loop
+  built with the same toolchain and thread setting. Threadless: Unit 109 (the six tests that start threads and the four of
+  the native frame loop have files of their own), ZeroWorker 3 and IO 21; threaded: Unit 115, Threading 16 (no event loop
   tests), ZeroWorker 3 and IO 21.
 - **`tests/frame_loop` and `tests/user_folders` are programs, not suites**: a browser's frames come once `main` has returned,
   so the exit status is the result. The second runs again and again over one store, each run a page load, against an

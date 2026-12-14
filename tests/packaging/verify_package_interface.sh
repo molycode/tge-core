@@ -257,6 +257,7 @@ for artifact in lib/cmake/TgeCore/TgeCoreConfig.cmake \
                 include/tge/guid.hpp \
                 include/tge/generate_guid.hpp \
                 include/tge/derive_guid.hpp \
+                include/tge/hash_name.hpp \
                 include/tge/assets/image.hpp \
                 include/tge/assets/settings.hpp \
                 include/tge/assets/module_id.hpp \
