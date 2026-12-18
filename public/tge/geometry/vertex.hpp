@@ -1,20 +1,22 @@
 #pragma once
 
+#include <tge/geometry/vertex_packing.hpp>
+#include <tge/math/constants.hpp>
 #include <tge/math/types.hpp>
 #include <cstddef>
 #include <cstdint>
 
 namespace Tge::Geometry
 {
+// Packed as the GPU fetches it (vertex_packing.hpp); both UV sets stay float, a tiled surface's UVs run far past [0, 1].
 struct SVertex final
 {
-	Math::Vec3 position;
-	Math::Vec4 color;
-	Math::Vec2 texCoord0;
-	Math::Vec2 texCoord1;
-	Math::Vec3 normal;
-	Math::Vec3 tangent;
-	Math::Vec3 bitangent;
+	Math::Vec3 position{ Math::Vec3Zero };
+	uint32_t   normal{ PackNormal(Math::Vec3UnitZ) };
+	uint32_t   tangent{ PackTangent(Math::Vec3UnitX, 1.0f) };
+	uint32_t   color{ PackColor(Math::Vec4One) };
+	Math::Vec2 texCoord0{ Math::Vec2Zero };
+	Math::Vec2 texCoord1{ Math::Vec2Zero };
 };
 
 // Held apart from SVertex so a shared vertex buffer is not widened for the non-skinned majority.
@@ -36,14 +38,13 @@ struct SMorphDelta final
 
 // Offsets are pinned because these upload verbatim and are read back by offset, so a reorder corrupts
 // without changing the size.
-static_assert(sizeof(SVertex)  == 80 && alignof(SVertex)  == 4);
+static_assert(sizeof(SVertex)  == 40 && alignof(SVertex)  == 4);
 static_assert(offsetof(SVertex, position)  ==  0);
-static_assert(offsetof(SVertex, color)     == 12);
-static_assert(offsetof(SVertex, texCoord0) == 28);
-static_assert(offsetof(SVertex, texCoord1) == 36);
-static_assert(offsetof(SVertex, normal)    == 44);
-static_assert(offsetof(SVertex, tangent)   == 56);
-static_assert(offsetof(SVertex, bitangent) == 68);
+static_assert(offsetof(SVertex, normal)    == 12);
+static_assert(offsetof(SVertex, tangent)   == 16);
+static_assert(offsetof(SVertex, color)     == 20);
+static_assert(offsetof(SVertex, texCoord0) == 24);
+static_assert(offsetof(SVertex, texCoord1) == 32);
 
 static_assert(sizeof(SSkinVertex) == 32 && alignof(SSkinVertex) == 4);
 static_assert(offsetof(SSkinVertex, joints)  ==  0);
