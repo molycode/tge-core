@@ -7,6 +7,7 @@
 #include <tge/material/material_properties.hpp>
 #include <tge/material/texture_transform.hpp>
 #include <tge/model/animation_data.hpp>
+#include <tge/model/texture_level_source.hpp>
 #include <tge/geometry/vertex.hpp>
 #include <tge/geometry/primitive_topology.hpp>
 #include <tge/light/light.hpp>
@@ -69,10 +70,8 @@ struct STexturePixels final
 	// PNG/JPG: firstResidentMip=0, mipLevels[0] is the full-resolution image.
 	// KTX2:    firstResidentMip>=0, only the low-res mip tail is loaded initially.
 	std::vector<std::vector<unsigned char>> mipLevels;
-	// Raw compressed KTX2 bytes retained for on-demand high-res mip loading.
-	// Non-empty only when firstResidentMip > 0 (mip streaming is active for this texture).
-	// Required for embedded textures (GLB) that cannot be re-read from a path.
-	std::vector<uint8_t> ktx2RawBytes;
+	// Null where every level is resident.
+	std::shared_ptr<ITextureLevelSource const> finerLevels;
 };
 
 struct STextureData final
