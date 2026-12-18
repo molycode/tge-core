@@ -3,7 +3,15 @@
 #include <tge/threading/thread_name.hpp>
 #include <format>
 
-namespace Tge::Threading
+namespace Tge
+{
+namespace Memory::Internal
+{
+void BeginIdle();
+void EndIdle();
+} // namespace Memory::Internal
+
+namespace Threading
 {
 CThreadPool* gThreadPool = nullptr;
 
@@ -103,9 +111,17 @@ void CThreadPool::WorkerThread(size_t threadIndex)
 	while (true)
 	{
 		std::function<void()> work;
+		bool                  isIdle{ false };
 
 		{
 			std::unique_lock<std::mutex> lock(m_queueMutex);
+			isIdle = m_workQueue.empty() && !m_shouldTerminate.load();
+
+			// Another thread may reap the heap's free memory while the worker waits.
+			if (isIdle)
+			{
+				Memory::Internal::BeginIdle();
+			}
 
 			m_condition.wait(lock, [this]()
 			{
@@ -124,6 +140,12 @@ void CThreadPool::WorkerThread(size_t threadIndex)
 			}
 		}
 
+		// Outside the lock: it waits for a reap of the heap to finish.
+		if (isIdle)
+		{
+			Memory::Internal::EndIdle();
+		}
+
 		if (work)
 		{
 			work();
@@ -132,4 +154,5 @@ void CThreadPool::WorkerThread(size_t threadIndex)
 
 	FinalizeThread();
 }
-} // namespace Tge::Threading
+} // namespace Threading
+} // namespace Tge

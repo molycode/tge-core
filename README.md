@@ -221,6 +221,13 @@ Tge::gLog.Info("Application version {}", version);
 
 tge-core replaces the global `operator new`/`delete` with rpmalloc. `TGE_ENABLE_GLOBAL_ALLOCATOR=OFF` leaves rpmalloc out of the build and keeps the C runtime's heap, which is what sanitizers, valgrind and the web need. When `TGE_MEMORY_TRACKING_ENABLED` is defined, every allocation is tagged with a category for tracking.
 
+#### Giving memory back — `<tge/memory/trim.hpp>`
+
+A heap keeps what it frees for its next allocations, and what another thread frees into it waits until it allocates
+again. `Tge::Memory::Trim()`, called after a peak such as a load's end, returns to the system what the calling
+thread's heap, the heaps of the workers waiting for work and the C runtime's heap hold free. A pool worker leaves its
+heap idle while it waits, so another thread's trim can reap it. A worker busy at the time keeps its own until the next.
+
 #### Allocator interface — `<tge/memory/allocator.hpp>`
 
 ```cpp

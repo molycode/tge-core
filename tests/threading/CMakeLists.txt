@@ -12,6 +12,11 @@ if(NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
 	target_sources(TgeCoreThreadingTests PRIVATE test_event_loop.cpp)
 endif()
 
+# It reads the resident size from /proc.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+	target_sources(TgeCoreThreadingTests PRIVATE test_trim.cpp)
+endif()
+
 target_link_libraries(TgeCoreThreadingTests
 	PRIVATE
 		GTest::gtest

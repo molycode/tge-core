@@ -56,4 +56,20 @@ void FinalizeThread()
 	rpmalloc_thread_finalize();
 #endif // TGE_GLOBAL_ALLOCATOR_ENABLED
 }
+
+//////////////////////////////////////////////////////////////////////////
+void BeginIdle()
+{
+#ifdef TGE_GLOBAL_ALLOCATOR_ENABLED
+	rpmalloc_thread_idle_begin();
+#endif // TGE_GLOBAL_ALLOCATOR_ENABLED
+}
+
+//////////////////////////////////////////////////////////////////////////
+void EndIdle()
+{
+#ifdef TGE_GLOBAL_ALLOCATOR_ENABLED
+	rpmalloc_thread_idle_end();
+#endif // TGE_GLOBAL_ALLOCATOR_ENABLED
+}
 } // namespace Tge::Memory::Internal
