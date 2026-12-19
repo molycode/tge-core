@@ -77,6 +77,10 @@ struct SMaterialProperties final
 	float attenuationDistance{ Math::Infinity };
 	Math::Vec3 attenuationColor{ Math::Vec3One };
 
+	// KHR_materials_volume_scatter extension: the colour the volume is seen in after many bounces, black where it scatters nothing
+	Math::Vec3 multiscatterColor{ Math::Vec3Zero };
+	float scatterAnisotropy{ 0.0f };
+
 	// KHR_materials_dispersion extension
 	float dispersion{ 0.0f };
 
@@ -95,5 +99,5 @@ struct SMaterialProperties final
 };
 
 // Size only: at this field count per-offset pins would be noise, so a same-size reorder still passes here.
-static_assert(sizeof(SMaterialProperties) == 184 && alignof(SMaterialProperties) == 4);
+static_assert(sizeof(SMaterialProperties) == 200 && alignof(SMaterialProperties) == 4);
 } // namespace Tge::Material
