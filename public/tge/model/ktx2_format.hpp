@@ -13,7 +13,7 @@ inline constexpr uint32_t VkFormatBc7Srgb{ 146u };
 inline constexpr uint32_t VkFormatAstc4x4Unorm{ 157u };
 inline constexpr uint32_t VkFormatAstc4x4Srgb{ 158u };
 
-// A block format by its blocks; anything else is read as RGBA8.
+// A block format by its blocks; None for an uncompressed one, whose loader reads R8 or RGBA8 and refuses the rest.
 constexpr ETextureCompression CompressionOfKtx2Format(uint32_t const vkFormat)
 {
 	ETextureCompression compression{ ETextureCompression::None };
