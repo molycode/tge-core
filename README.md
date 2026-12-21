@@ -227,6 +227,8 @@ A heap keeps what it frees for its next allocations, and what another thread fre
 again. `Tge::Memory::Trim()`, called after a peak such as a load's end, returns to the system what the calling
 thread's heap, the heaps of the workers waiting for work and the C runtime's heap hold free. A pool worker leaves its
 heap idle while it waits, so another thread's trim can reap it. A worker busy at the time keeps its own until the next.
+After a large load that takes tens of milliseconds, so a frame's thread gives back its own heap with `TrimThread()` and
+leaves `Trim()` to a job.
 
 #### Allocator interface — `<tge/memory/allocator.hpp>`
 

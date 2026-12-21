@@ -21,10 +21,18 @@ constexpr size_t MaxReapsACall{ 64u };
 #endif // TGE_GLOBAL_ALLOCATOR_ENABLED
 
 //////////////////////////////////////////////////////////////////////////
-void Trim()
+void TrimThread()
 {
 #ifdef TGE_GLOBAL_ALLOCATOR_ENABLED
 	rpmalloc_thread_trim();
+#endif // TGE_GLOBAL_ALLOCATOR_ENABLED
+}
+
+//////////////////////////////////////////////////////////////////////////
+void Trim()
+{
+#ifdef TGE_GLOBAL_ALLOCATOR_ENABLED
+	TrimThread();
 
 	// The heaps of the workers waiting for work.
 	size_t numReaped{ MaxReapsACall };

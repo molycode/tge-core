@@ -3,15 +3,19 @@
 #include <tge/threading/job_system.hpp>
 
 #include <gtest/gtest.h>
+#include <algorithm>
+#include <array>
 #include <atomic>
+#include <charconv>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
-#include <fstream>
 #include <memory>
+#include <string_view>
 #include <thread>
 #include <vector>
+#include <fcntl.h>
 #include <unistd.h>
 
 namespace
@@ -26,12 +30,18 @@ constexpr uint32_t                  MaxAttempts{ 200u };
 constexpr std::chrono::milliseconds Attempt{ 10 };
 
 //////////////////////////////////////////////////////////////////////////
+// Without an allocation, which could take back by itself what the test waits for.
 size_t ResidentBytes()
 {
-	std::ifstream statm{ "/proc/self/statm" };
-	size_t        numPages{ 0u };
-	size_t        numResident{ 0u };
-	statm >> numPages >> numResident;
+	std::array<char, 128u> text{};
+	int const              file{ open("/proc/self/statm", O_RDONLY) };
+	ssize_t const          numRead{ read(file, text.data(), text.size()) };
+	close(file);
+
+	std::string_view const line{ text.data(), static_cast<size_t>(std::max<ssize_t>(numRead, 0)) };
+	std::string_view const resident{ line.substr(std::min(line.find(' ') + 1u, line.size())) };
+	size_t                 numResident{ 0u };
+	std::from_chars(resident.data(), resident.data() + resident.size(), numResident);
 
 	return numResident * static_cast<size_t>(sysconf(_SC_PAGESIZE));
 }
@@ -88,4 +98,26 @@ TEST(MemoryTrim, WhatAWorkerMadeAndAnotherFreedGoesBack)
 
 	EXPECT_LE(resident + Total / 2u, peak) << "resident " << resident / (1024u * 1024u) << " MiB of a peak of "
 	                                       << peak / (1024u * 1024u) << " MiB";
+}
+
+//////////////////////////////////////////////////////////////////////////
+// What another thread frees waits in the heap of the thread that made it, whose own trim gives it back.
+TEST(MemoryTrim, WhatAnotherFreedGoesBackByItsMakersOwnTrim)
+{
+	std::vector<std::unique_ptr<std::byte[]>> blocks(NumBlocks);
+
+	for (std::unique_ptr<std::byte[]>& block : blocks)
+	{
+		block = std::make_unique_for_overwrite<std::byte[]>(BlockSize);
+		std::memset(block.get(), 1, BlockSize);
+	}
+
+	std::thread([&blocks]() { blocks.clear(); }).join();
+
+	size_t const freed{ ResidentBytes() };
+	Tge::Memory::TrimThread();
+	size_t const trimmed{ ResidentBytes() };
+
+	EXPECT_LE(trimmed + Total / 2u, freed) << "resident " << trimmed / (1024u * 1024u) << " MiB after " << freed / (1024u * 1024u)
+	                                       << " MiB";
 }
