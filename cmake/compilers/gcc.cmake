@@ -4,6 +4,7 @@ add_compile_options(
 	-Wall                   # Enable most warnings
 	-Wextra                 # Enable extra warnings
 	-Werror                 # Treat warnings as errors
+	-Wunused-const-variable=1 # On by default for C only
 	-Wno-unused-parameter   # Suppress unused parameter warnings
 )
 
