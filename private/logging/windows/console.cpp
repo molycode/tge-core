@@ -20,6 +20,15 @@ constexpr std::array<DWORD, 2> ConsoleOutputs{ STD_OUTPUT_HANDLE, STD_ERROR_HAND
 // The console is shared with whoever started the program, so what Initialize changes Terminate gives back.
 UINT gSavedCodePage{ 0 };
 std::array<std::optional<DWORD>, 2> gSavedModes{};
+
+//////////////////////////////////////////////////////////////////////////
+// A file or a pipe has no console mode, and a console that refused the colour mode would print the sequences.
+bool IsTerminal(DWORD output)
+{
+	DWORD mode{ 0 };
+
+	return GetConsoleMode(GetStdHandle(output), &mode) != FALSE && (mode & ENABLE_VIRTUAL_TERMINAL_PROCESSING) != 0;
+}
 } // namespace
 
 //////////////////////////////////////////////////////////////////////////
@@ -72,5 +81,17 @@ void RestoreConsole()
 			gSavedModes[index].reset();
 		}
 	}
+}
+
+//////////////////////////////////////////////////////////////////////////
+bool IsStdoutTerminal()
+{
+	return IsTerminal(STD_OUTPUT_HANDLE);
+}
+
+//////////////////////////////////////////////////////////////////////////
+bool IsStderrTerminal()
+{
+	return IsTerminal(STD_ERROR_HANDLE);
 }
 } // namespace Tge::Logging

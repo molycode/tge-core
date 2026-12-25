@@ -9,12 +9,14 @@
 #ifdef TGE_LOGGING_ENABLED
 #include <algorithm>
 #include <cassert>
+#include <cstdlib>
 #include <ctime>
 #include <filesystem>
 #include <format>
 #include <fstream>
 #include <iostream>
 #include <mutex>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 #endif // TGE_LOGGING_ENABLED
@@ -285,9 +287,20 @@ std::string FormatMessage(SLogMessage const& msg)
 }
 
 //////////////////////////////////////////////////////////////////////////
+// What other command line tools read: for an output that shows colours and is no terminal, such as an IDE's pane.
+bool IsColorForced()
+{
+	char const* const pForce{ std::getenv("CLICOLOR_FORCE") };
+	std::string_view const force{ (pForce != nullptr) ? pForce : "" };
+
+	return !force.empty() && force != "0";
+}
+
+//////////////////////////////////////////////////////////////////////////
 void WriteToTerminal(SLogMessage const& msg)
 {
 	std::string formatted = FormatMessageForTerminal(msg);
+	bool const isStdoutColored{ GetLogSystem().IsStdoutColored() };
 
 	switch (msg.level)
 	{
@@ -296,7 +309,7 @@ void WriteToTerminal(SLogMessage const& msg)
 			// Use channel color if not white (default)
 			bool const hasCustomColor = msg.colorR != 255 || msg.colorG != 255 || msg.colorB != 255;
 
-			if (hasCustomColor)
+			if (hasCustomColor && isStdoutColored)
 			{
 				// ANSI 24-bit color: \033[38;2;R;G;Bm
 				std::cout << "\033[38;2;" << static_cast<int>(msg.colorR) << ";"
@@ -311,10 +324,24 @@ void WriteToTerminal(SLogMessage const& msg)
 			break;
 		}
 		case ELogLevel::Warning:
-			std::cout << "\033[33m" << formatted << "\033[0m\n" << std::flush;  // Yellow
+			if (isStdoutColored)
+			{
+				std::cout << "\033[33m" << formatted << "\033[0m\n" << std::flush;  // Yellow
+			}
+			else
+			{
+				std::cout << formatted << '\n' << std::flush;
+			}
 			break;
 		case ELogLevel::Error:
-			std::cerr << "\033[31m" << formatted << "\033[0m\n" << std::flush;  // Red
+			if (GetLogSystem().IsStderrColored())
+			{
+				std::cerr << "\033[31m" << formatted << "\033[0m\n" << std::flush;  // Red
+			}
+			else
+			{
+				std::cerr << formatted << '\n' << std::flush;
+			}
 			break;
 		case ELogLevel::None:
 		default:
@@ -344,6 +371,10 @@ void CLogSystem::Initialize(std::string_view prefix, std::string_view logsDir, s
 
 		PrepareConsole();
 
+		bool const isColorForced{ IsColorForced() };
+
+		m_isStdoutColored = isColorForced || IsStdoutTerminal();
+		m_isStderrColored = isColorForced || IsStderrTerminal();
 		m_timestampMode = timestampMode;
 
 		// Prime start time now so timestamps are relative to app startup, not first log message
@@ -610,6 +641,18 @@ ETarget CLogSystem::GetEnabledTargets() const
 }
 
 //////////////////////////////////////////////////////////////////////////
+bool CLogSystem::IsStdoutColored() const
+{
+	return m_isStdoutColored;
+}
+
+//////////////////////////////////////////////////////////////////////////
+bool CLogSystem::IsStderrColored() const
+{
+	return m_isStderrColored;
+}
+
+//////////////////////////////////////////////////////////////////////////
 CLog::CLog(std::string_view name, SColor const& color)
 	: m_name{ name }
 	, m_color{ color }
@@ -636,17 +679,17 @@ void CLog::Write(ELogLevel level, ETarget target, std::string message) const
 		// here too, or SetLogLevel silently does nothing to anything logged this early.
 		if ((level & m_levelMask) != ELogLevel::None)
 		{
-			// Fallback to stderr before logging system is initialized
+			// Plain: Initialize is what asks whether the outputs are terminals.
 			switch (level)
 			{
 				case ELogLevel::Info:
 					std::cout << "[Pre-init] " << message << '\n' << std::flush;
 					break;
 				case ELogLevel::Warning:
-					std::cout << "\033[33m[Pre-init] [WARNING] " << message << "\033[0m\n" << std::flush;
+					std::cout << "[Pre-init] [WARNING] " << message << '\n' << std::flush;
 					break;
 				case ELogLevel::Error:
-					std::cerr << "\033[31m[Pre-init] [ERROR] " << message << "\033[0m\n" << std::flush;
+					std::cerr << "[Pre-init] [ERROR] " << message << '\n' << std::flush;
 					break;
 				case ELogLevel::None:
 				default:
@@ -884,6 +927,8 @@ void CLogSystem::SetAllLogLevels(ELogLevel) {}
 ELogLevel CLogSystem::GetLogLevel(std::string_view) const { return ELogLevel::All; }
 void CLogSystem::SetEnabledTargets(ETarget) {}
 ETarget CLogSystem::GetEnabledTargets() const { return ETarget::All; }
+bool CLogSystem::IsStdoutColored() const { return false; }
+bool CLogSystem::IsStderrColored() const { return false; }
 std::vector<std::string_view> CLogSystem::GetChannelNames() const { return {}; }
 std::string_view CLogSystem::GetChannelNameById(uint64_t) const { return ""; }
 void CLogSystem::RegisterListener(void*, LogMessageCallback, EMessageFormat, EHistory) {}

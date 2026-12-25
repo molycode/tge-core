@@ -119,17 +119,18 @@ private:
 	// Error to stderr and the rest to stdout, coloured as the terminal colours them.
 	static void Echo(Logging::SLogMessage const& message)
 	{
-		if (message.level == Logging::ELogLevel::Error)
+		Logging::CLogSystem const& logSystem{ Logging::GetLogSystem() };
+		bool const isError{ message.level == Logging::ELogLevel::Error };
+		bool const isWarning{ message.level == Logging::ELogLevel::Warning };
+		std::ostream& stream{ isError ? std::cerr : std::cout };
+
+		if (isError ? logSystem.IsStderrColored() : (isWarning && logSystem.IsStdoutColored()))
 		{
-			std::cerr << "\033[31m" << message.message << "\033[0m\n" << std::flush;
-		}
-		else if (message.level == Logging::ELogLevel::Warning)
-		{
-			std::cout << "\033[33m" << message.message << "\033[0m\n" << std::flush;
+			stream << (isError ? "\033[31m" : "\033[33m") << message.message << "\033[0m\n" << std::flush;
 		}
 		else
 		{
-			std::cout << message.message << '\n' << std::flush;
+			stream << message.message << '\n' << std::flush;
 		}
 	}
 

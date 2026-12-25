@@ -42,6 +42,10 @@ public:
 	void SetEnabledTargets(ETarget targets);
 	ETarget GetEnabledTargets() const;
 
+	// Decided once, in Initialize: the output is a terminal, or CLICOLOR_FORCE asks for colours.
+	bool IsStdoutColored() const;
+	bool IsStderrColored() const;
+
 	std::vector<std::string_view> GetChannelNames() const;
 
 	std::string_view GetChannelNameById(uint64_t channelId) const;
@@ -55,6 +59,8 @@ private:
 
 #ifdef TGE_LOGGING_ENABLED
 	bool                 m_initialized{ false };
+	bool                 m_isStdoutColored{ false };
+	bool                 m_isStderrColored{ false };
 	ETimestampMode       m_timestampMode{ ETimestampMode::Elapsed };
 	std::atomic<ETarget> m_enabledTargets{ ETarget::All };
 #endif // TGE_LOGGING_ENABLED

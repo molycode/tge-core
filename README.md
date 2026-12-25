@@ -161,6 +161,12 @@ gLog.Warning(Tge::Logging::ETarget::All,   "Everywhere (default)");
 The log system writes to `logs/tge_YYYY-MM-DD_HH-MM-SS.log` when initialized. On Windows, `Initialize` switches the
 console's output to UTF-8 with ANSI colours, and `Terminate` gives the console back as it found it.
 
+A warning's yellow, an error's red and a channel's own colour go only to an output that is a terminal: `Initialize` asks
+once for stdout and once for stderr, and a file or a pipe gets plain lines. An output that shows colours without being a
+terminal, such as an IDE's output pane, gets them with `CLICOLOR_FORCE` set to a value other than `0` in the program's
+environment; an empty one asks for nothing. What is logged before `Initialize` is plain. A web build colours all it writes: Emscripten reports both
+outputs as terminals whatever they are.
+
 #### Log levels — `<tge/logging/log_level.hpp>`
 
 `ELogLevel` is a bitflag: `Error`, `Warning`, `Info`, `All`, `None`. Per-channel levels can be controlled at runtime:

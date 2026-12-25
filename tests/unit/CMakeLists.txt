@@ -42,6 +42,12 @@ if(TGE_ENABLE_LOGGING)
 	target_sources(TgeCoreUnitTests PRIVATE test_log_listener.cpp)
 endif()
 
+# The colour test puts a file and a terminal of its own under the program's outputs, by calls that of the platforms
+# built here only Linux has.
+if(TGE_ENABLE_LOGGING AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+	target_sources(TgeCoreUnitTests PRIVATE test_log_color.cpp)
+endif()
+
 # The harness's own proof, so only where the harness is provided.
 if(TGE_ENABLE_LOGGING AND TARGET Tge::Testing)
 	target_sources(TgeCoreUnitTests PRIVATE test_expected_log.cpp)
