@@ -42,6 +42,7 @@ Use individual targets instead of `TgeCore` if you only need specific modules:
 | `TgeInit` | Initialization/termination orchestration |
 | `TgeCore` | Convenience target linking all of the above |
 | `TgeProcess` | Child processes for Linux and Windows: start them, see them end; outside `TgeCore`, linked by name |
+| `TgeWater` | A sea's waves under a wind, and how high they stand at a place; outside `TgeCore`, linked by name |
 
 ### Build Options
 

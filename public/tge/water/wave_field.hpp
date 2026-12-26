@@ -1,0 +1,74 @@
+#pragma once
+
+#include <tge/math/types.hpp>
+#include <tge/non_copyable.hpp>
+#include <array>
+#include <cstdint>
+#include <vector>
+
+namespace Tge
+{
+namespace Wind
+{
+struct SWind;
+} // namespace Wind
+
+namespace Water
+{
+struct SWaves;
+
+// How high the sea stands at a place, without a renderer: every wave longer than a metre, and the same ones a renderer draws.
+// Any number of threads may ask it, none while one changes it.
+class CWaveField final : SNoCopyNoMove
+{
+public:
+
+	CWaveField() = default;
+
+	void Initialize(SWaves const& waves, Wind::SWind const& wind);
+	void Terminate();
+
+	void SetSea(SWaves const& waves, Wind::SWind const& wind);
+	void SetTime(double seconds);
+
+	// Places are (x, z) in m, heights m above the sea's level.
+	float      GetHeight(Math::Vec2 const& place) const;
+	Math::Vec3 GetDisplacement(Math::Vec2 const& restingPlace) const;
+
+private:
+
+	static constexpr uint32_t NumFieldBands{ 3u };
+
+	// A wave and the one that runs against it, whose sum is real.
+	struct SWavePair final
+	{
+		uint32_t   index{ 0u };
+		uint32_t   opposite{ 0u };
+		uint32_t   numTurns{ 0u };
+		Math::Vec2 amplitude{ 0.0f };
+		Math::Vec2 oppositeAmplitude{ 0.0f };
+		Math::Vec2 direction{ 0.0f };
+	};
+
+	struct SGrid final
+	{
+		std::vector<float> real;
+		std::vector<float> imaginary;
+	};
+
+	void Evaluate();
+	void EvaluateBand(uint32_t band);
+	void Transform(SGrid& grid);
+	void TransformRows(SGrid& grid);
+
+	std::array<std::vector<SWavePair>, NumFieldBands>  m_pairs;
+	std::array<std::vector<Math::Vec3>, NumFieldBands> m_splines;  // of the displacement, a cubic B-spline's coefficients
+	std::vector<Math::Vec2>                            m_roots;
+	SGrid                                              m_heights;
+	SGrid                                              m_shifts;
+	SGrid                                              m_scratch;
+	float                                              m_choppiness{ 0.0f };
+	uint32_t                                           m_loopFraction{ 0u };
+};
+} // namespace Water
+} // namespace Tge

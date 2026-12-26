@@ -673,6 +673,44 @@ target_link_libraries(TgeParticles
 )
 
 # ============================================================================
+# TgeWind (INTERFACE - header-only wind vocabulary)
+# ============================================================================
+file(GLOB TgeWind_HEADERS CONFIGURE_DEPENDS
+	public/tge/wind/*.hpp
+)
+
+add_library(TgeWind INTERFACE)
+add_library(Tge::Wind ALIAS TgeWind)
+
+target_sources(TgeWind PRIVATE ${TgeWind_HEADERS})
+
+target_link_libraries(TgeWind
+	INTERFACE Tge::Base
+)
+
+# ============================================================================
+# TgeWater (STATIC - a sea's waves, and how high they stand at a place)
+# ============================================================================
+file(GLOB TgeWater_FILES CONFIGURE_DEPENDS
+	private/water/*.cpp
+	private/water/*.hpp
+	public/tge/water/*.hpp
+)
+
+add_library(TgeWater STATIC ${TgeWater_FILES})
+add_library(Tge::Water ALIAS TgeWater)
+
+target_link_libraries(TgeWater
+	PUBLIC
+		Tge::Math
+		Tge::Wind
+)
+
+target_include_directories(TgeWater
+	PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/private/water
+)
+
+# ============================================================================
 # TgeExposure (INTERFACE - header-only exposure vocabulary)
 # ============================================================================
 file(GLOB TgeExposure_HEADERS CONFIGURE_DEPENDS
@@ -764,6 +802,7 @@ target_link_libraries(TgeCore INTERFACE
 	Tge::Light
 	Tge::Probe
 	Tge::Particles
+	Tge::Wind
 	Tge::Exposure
 	Tge::Surface
 	Tge::UiDraw
@@ -778,6 +817,7 @@ endif()
 # TgeEvents and TgeEventsPublic likewise: QueueEmit's backlog is drained by a frame phase, so a consumer that
 # runs no frame loop would acquire a queue nothing empties. Both are named explicitly by whoever wants them.
 # TgeProcess too: it is built on Linux and Windows only, which the umbrella cannot assume.
+# TgeWater too: only a world with a sea has a use for it.
 
 # ============================================================================
 # TgeTesting (INTERFACE - the harness every module's tests sit on)

@@ -218,6 +218,7 @@ for artifact in lib/cmake/TgeCore/TgeCoreConfig.cmake \
                 lib/libTgeThreading.a \
                 lib/libTgeIO.a \
                 lib/libTgeProcess.a \
+                lib/libTgeWater.a \
                 lib/libTgeCommand.a \
                 lib/libTgeInit.a \
                 lib/libTgeModule.a \
@@ -246,6 +247,8 @@ for artifact in lib/cmake/TgeCore/TgeCoreConfig.cmake \
                 include/tge/light/light.hpp \
                 include/tge/probe/adjustment_volume.hpp \
                 include/tge/particles/emitter.hpp \
+                include/tge/wind/wind.hpp \
+                include/tge/water/wave_field.hpp \
                 include/tge/exposure/exposure_curve.hpp \
                 include/tge/surface/native_window.hpp \
                 include/tge/ui_draw/draw_data.hpp \

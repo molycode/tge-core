@@ -6,7 +6,8 @@
 ## Architecture
 
 Design documents in `docs/`: `modular-architecture.md` (the pool's charter), `run-contexts.md`, `web-platform.md`
-(the web as a platform: what lives in Core and what in each module), and `known-limitations.md` (what is open).
+(the web as a platform: what lives in Core and what in each module), `water.md` (a sea's waves: the formulas as
+implemented and where their sources misprint them) and `known-limitations.md` (what is open).
 
 ### Namespace Structure
 All types live under `Tge::` with feature-based sub-namespaces:
@@ -26,6 +27,8 @@ All types live under `Tge::` with feature-based sub-namespaces:
 - `Tge::Light::` - Punctual-light vocabulary (SLight)
 - `Tge::Probe::` - Probe-adjustment vocabulary (SAdjustmentVolume)
 - `Tge::Particles::` - Particle-emitter vocabulary (SEmitter)
+- `Tge::Wind::` - Wind vocabulary (SWind): one wind for everything in a world that moves in it
+- `Tge::Water::` - A sea's waves: what they are made of, their spectrum as a renderer transforms it, and their height at a place without one (SWaves, BuildBand, CWaveField)
 - `Tge::Exposure::` - Exposure-curve vocabulary (CExposureCurve)
 - `Tge::Surface::` - Native-window vocabulary (SNativeWindow, EWindowSystem)
 - `Tge::UiDraw::` - UI draw-list vocabulary (SUiVertex, SUiDrawCommand, SUiDrawList, SUiDrawData, UiTextureHandle)
@@ -66,17 +69,22 @@ All public headers use `<tge/...>` prefix:
 | TgeLight | INTERFACE | TgeMath | Punctual-light vocabulary shared by producers (loaders) and consumers (renderers) |
 | TgeProbe | INTERFACE | TgeMath | Probe-adjustment vocabulary shared by producers (loaders, scenes) and consumers (renderers) |
 | TgeParticles | INTERFACE | TgeBase | Particle-emitter vocabulary shared by producers (loaders, scenes) and consumers (renderers) |
+| TgeWind | INTERFACE | TgeBase | Wind vocabulary shared by scenes, renderers and whatever else moves in the wind |
+| TgeWater | STATIC | TgeMath, TgeWind | A sea's waves and their height at a place (`docs/water.md`); outside TgeCore, linked by name |
 | TgeExposure | INTERFACE | TgeMath | Exposure-curve vocabulary shared by a renderer and whatever serializes it |
 | TgeSurface | INTERFACE | TgeBase | Native-window vocabulary shared by a window library and whatever presents to its windows |
 | TgeUiDraw | INTERFACE | TgeMath | UI draw-list vocabulary a UI produces and a renderer draws |
 | TgeModel | INTERFACE | TgeMath, TgeGeometry, TgeLight, TgeProbe, TgeParticles, TgeMaterial | Model vocabulary an asset loader produces and a renderer, scene and animation system consume |
 | TgeTesting | INTERFACE | TgeBase, TgeLogging, GTest::gtest | Test harness (`CExpectedLogErrors`, `CExpectedLog`); behind `TGE_CORE_TESTING`, own export set |
-| TgeCore | INTERFACE | the vocabulary and infrastructure above | Convenience all-in-one; not Lifecycle, the Events or Assets halves, Process or Testing |
+| TgeCore | INTERFACE | the vocabulary and infrastructure above | Convenience all-in-one; not Lifecycle, the Events or Assets halves, Process, Water or Testing |
 
-`TgeGeometry`, `TgeMaterial`, `TgeEntity`, `TgeLight`, `TgeProbe`, `TgeParticles`, `TgeExposure`, `TgeSurface`, `TgeUiDraw` and `TgeModel` are engine-domain vocabulary rather than general
+`TgeGeometry`, `TgeMaterial`, `TgeEntity`, `TgeLight`, `TgeProbe`, `TgeParticles`, `TgeWind`, `TgeExposure`, `TgeSurface`, `TgeUiDraw` and `TgeModel` are engine-domain vocabulary rather than general
 infrastructure. They live here because their producers and consumers embed these types **by value**, so they
 can never version independently of each other — the property that defines core. Consumers who want only infrastructure should
 link the specific libs (`TgeBase`, `TgeLogging`, …) rather than the `TgeCore` umbrella.
+
+`TgeWater` is no vocabulary but lives here for the same reason: a renderer transforms its table on the GPU and a server
+asks it for heights, and the two must be one sea. It stays out of the umbrella, since only a world with a sea has a use for it.
 
 `TgeTesting` is off by default and outside `TgeCore` for the same reason `TgeLifecycle` is: only a test binary
 links a test harness. It names no module — a suite declares its own log-channel constants beside its tests.

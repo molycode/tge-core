@@ -37,6 +37,8 @@ set(tgeCoreTargets
 	TgeLight
 	TgeProbe
 	TgeParticles
+	TgeWind
+	TgeWater
 	TgeExposure
 	TgeSurface
 	TgeUiDraw
@@ -66,6 +68,8 @@ install(TARGETS
 		TgeLight
 		TgeProbe
 		TgeParticles
+		TgeWind
+		TgeWater
 		TgeExposure
 		TgeSurface
 		TgeUiDraw
