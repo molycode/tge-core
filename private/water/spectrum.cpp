@@ -1,5 +1,7 @@
 #include <tge/water/spectrum.hpp>
 
+#include "dispersion.hpp"
+#include "energy.hpp"
 #include "wave_index.hpp"
 #include <tge/assert.hpp>
 #include <tge/math/constants.hpp>
@@ -20,72 +22,6 @@ namespace Tge::Water
 namespace
 {
 using Real = Math::SConstants<double>;
-
-constexpr double Gravity{ 9.81 };                  // m/s^2
-constexpr double SurfaceTension{ 0.074 / 1000.0 };  // N/m over water's density
-
-struct SDispersion final
-{
-	double frequency{ 0.0 };   // rad/s
-	double groupSpeed{ 0.0 };  // m/s
-};
-
-//////////////////////////////////////////////////////////////////////////
-SDispersion Disperse(double const waveNumber, double const depth)
-{
-	double const squared{ waveNumber * waveNumber };
-	double const restoring{ waveNumber * (Gravity + SurfaceTension * squared) };
-	double const depthTanh{ std::tanh(waveNumber * depth) };
-	double const depthSech{ 1.0 / std::cosh(waveNumber * depth) };
-	double const frequency{ std::sqrt(restoring * depthTanh) };
-	double const slope{ (Gravity + 3.0 * SurfaceTension * squared) * depthTanh + depth * restoring * depthSech * depthSech };
-
-	return SDispersion{ .frequency = frequency, .groupSpeed = slope / (2.0 * frequency) };
-}
-
-// JONSWAP's energy over frequencies, in water of a depth (TMA).
-struct SEnergy final
-{
-	double peak{ 0.0 };  // rad/s
-	double scale{ 0.0 };
-	double depthScale{ 0.0 };
-};
-
-//////////////////////////////////////////////////////////////////////////
-SEnergy DescribeEnergy(double const windSpeed, SWaves const& waves)
-{
-	return SEnergy{ .peak       = 22.0 * std::cbrt(Gravity * Gravity / (windSpeed * waves.fetch)),
-		            .scale      = 0.076 * std::pow(windSpeed * windSpeed / (waves.fetch * Gravity), 0.22) * Gravity * Gravity,
-		            .depthScale = std::sqrt(waves.depth / Gravity) };
-}
-
-//////////////////////////////////////////////////////////////////////////
-double GetDepthShare(double const scaledFrequency)
-{
-	double share{ 1.0 };
-
-	if (scaledFrequency <= 1.0)
-	{
-		share = 0.5 * scaledFrequency * scaledFrequency;
-	}
-	else if (scaledFrequency < 2.0)
-	{
-		share = 1.0 - 0.5 * (2.0 - scaledFrequency) * (2.0 - scaledFrequency);
-	}
-
-	return share;
-}
-
-//////////////////////////////////////////////////////////////////////////
-double GetEnergy(SEnergy const& energy, double const frequency)
-{
-	double const width{ ((frequency <= energy.peak) ? 0.07 : 0.09) * energy.peak };
-	double const offset{ (frequency - energy.peak) / width };
-	double const enhancement{ std::pow(3.3, std::exp(-0.5 * offset * offset)) };
-	double const falloff{ std::exp(-1.25 * std::pow(energy.peak / frequency, 4.0)) };
-
-	return energy.scale / std::pow(frequency, 5.0) * falloff * enhancement * GetDepthShare(frequency * energy.depthScale);
-}
 
 // Over the octaves of a frequency's ratio to the peak.
 constexpr uint32_t NumSpreadingEntries{ 128u };
