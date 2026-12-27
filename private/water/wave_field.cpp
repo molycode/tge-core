@@ -21,6 +21,8 @@ constexpr uint32_t Resolution{ 128u };
 constexpr uint32_t NumPlaces{ Resolution * Resolution };
 constexpr uint32_t NumSearchRounds{ 4u };
 
+constexpr std::array<float, NumBands> Whole{ 1.0f, 1.0f, 1.0f, 1.0f };
+
 //////////////////////////////////////////////////////////////////////////
 constexpr uint32_t GetOpposite(uint32_t const index)
 {
@@ -89,6 +91,7 @@ void CWaveField::SetSea(SWaves const& waves, Wind::SWind const& wind)
 
 	std::vector<SWave> grid(NumPlaces);
 	m_choppiness = waves.choppiness;
+	m_shallows   = DescribeShallows(waves, wind);
 
 	for (uint32_t band = 0u; band < NumFieldBands; ++band)
 	{
@@ -133,19 +136,43 @@ void CWaveField::SetTime(double const seconds)
 //////////////////////////////////////////////////////////////////////////
 float CWaveField::GetHeight(Math::Vec2 const& place) const
 {
+	return FindHeight(place, Whole);
+}
+
+//////////////////////////////////////////////////////////////////////////
+float CWaveField::GetHeight(Math::Vec2 const& place, float const depth) const
+{
+	return FindHeight(place, GetShoal(m_shallows, depth).shares);
+}
+
+//////////////////////////////////////////////////////////////////////////
+Math::Vec3 CWaveField::GetDisplacement(Math::Vec2 const& restingPlace) const
+{
+	return SumBands(restingPlace, Whole);
+}
+
+//////////////////////////////////////////////////////////////////////////
+Math::Vec3 CWaveField::GetDisplacement(Math::Vec2 const& restingPlace, float const depth) const
+{
+	return SumBands(restingPlace, GetShoal(m_shallows, depth).shares);
+}
+
+//////////////////////////////////////////////////////////////////////////
+float CWaveField::FindHeight(Math::Vec2 const& place, TShares const& shares) const
+{
 	// The water that stands at the place rests elsewhere: where its shift ends here.
-	Math::Vec3 displacement{ GetDisplacement(place) };
+	Math::Vec3 displacement{ SumBands(place, shares) };
 
 	for (uint32_t round = 0u; round < NumSearchRounds; ++round)
 	{
-		displacement = GetDisplacement(place - Math::Vec2{ displacement.x, displacement.z });
+		displacement = SumBands(place - Math::Vec2{ displacement.x, displacement.z }, shares);
 	}
 
 	return displacement.y;
 }
 
 //////////////////////////////////////////////////////////////////////////
-Math::Vec3 CWaveField::GetDisplacement(Math::Vec2 const& restingPlace) const
+Math::Vec3 CWaveField::SumBands(Math::Vec2 const& restingPlace, TShares const& shares) const
 {
 	TGE_ASSERT(!m_roots.empty(), "A sea asked before Initialize");
 
@@ -164,7 +191,7 @@ Math::Vec3 CWaveField::GetDisplacement(Math::Vec2 const& restingPlace) const
 			for (uint32_t column = 0u; column < 4u; ++column)
 			{
 				uint32_t const index{ (first.y + row) % Resolution * Resolution + (first.x + column) % Resolution };
-				sum += weightsZ[row] * weightsX[column] * m_splines[band][index];
+				sum += shares[band] * weightsZ[row] * weightsX[column] * m_splines[band][index];
 			}
 		}
 	}

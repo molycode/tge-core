@@ -2,6 +2,7 @@
 
 #include <tge/math/types.hpp>
 #include <tge/non_copyable.hpp>
+#include <tge/water/shallows.hpp>
 #include <array>
 #include <cstdint>
 #include <vector>
@@ -35,6 +36,10 @@ public:
 	float      GetHeight(Math::Vec2 const& place) const;
 	Math::Vec3 GetDisplacement(Math::Vec2 const& restingPlace) const;
 
+	// The same where the water is so deep, m, which flattens the waves. Below 0 on a beach that is dry at rest.
+	float      GetHeight(Math::Vec2 const& place, float depth) const;
+	Math::Vec3 GetDisplacement(Math::Vec2 const& restingPlace, float depth) const;
+
 private:
 
 	static constexpr uint32_t NumFieldBands{ 3u };
@@ -56,6 +61,10 @@ private:
 		std::vector<float> imaginary;
 	};
 
+	using TShares = std::array<float, NumBands>;
+
+	float      FindHeight(Math::Vec2 const& place, TShares const& shares) const;
+	Math::Vec3 SumBands(Math::Vec2 const& restingPlace, TShares const& shares) const;
 	void Evaluate();
 	void EvaluateBand(uint32_t band);
 	void Transform(SGrid& grid);
@@ -67,6 +76,7 @@ private:
 	SGrid                                              m_heights;
 	SGrid                                              m_shifts;
 	SGrid                                              m_scratch;
+	SShallows                                          m_shallows;
 	float                                              m_choppiness{ 0.0f };
 	uint32_t                                           m_loopFraction{ 0u };
 };

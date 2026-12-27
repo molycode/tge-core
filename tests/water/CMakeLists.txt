@@ -2,6 +2,7 @@
 add_executable(TgeCoreWaterTests
 	main.cpp
 	direct_sea.cpp
+	test_shallows.cpp
 	test_spectrum.cpp
 	test_wave_field.cpp
 )

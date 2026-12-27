@@ -8,6 +8,7 @@ both read one table.
 | `SWaves` | what the water brings: open water the wind has blown over, depth, swell, choppiness, seed. The wind is the world's (`Tge::Wind::SWind`) |
 | `BuildBand` | the waves of one band at time 0, as a renderer's transform takes them, and what they amount to on average |
 | `GetLoopFraction` | a time as 2^-32 of the loop. A wave's turns times that, wrapped at 32 bits, is its phase, exact however long a game runs |
+| `DescribeShallows` | what each depth of water leaves of the waves, and how many of them break |
 | `CWaveField` | the height at a place, on the CPU |
 
 ## The bands
@@ -39,10 +40,31 @@ h(k,t)  = h0(k) exp(-iwt) + conj(h0(-k)) exp(+iwt)              Tessendorf's sig
 shift   = sum of +i k/|k| h(k,t) exp(ik.x)                      with a positive choppiness; the other sign blunts the crests
 ```
 
+## The shallows
+
+`DescribeShallows` gives each band's share of its height out at sea in 64 steps of depth, closer together the shallower it is. A renderer and
+`CWaveField` both read them, so what is drawn by a beach is what a game is told.
+
+```
+r(band, d) = sqrt( sum S(w) Phi(w sqrt(d/g)) / sum S(w) Phi(w sqrt(h/g)) )       over the band's own waves; h is the depth they rose in
+Hm(d)   = 0.88 / kp tanh(0.8 kp d / 0.88)                       the most a wave stands in it; Battjes and Janssen, 1978
+(1 - Q) / -ln Q = (Hrms / Hm)^2                                 Q: the share of the waves that break, all past 1; Hrms: out at sea
+R       = 0.043 sqrt(Hs L0)                                     how far waves run up a flat beach; Stockdon and others, 2006
+```
+
+- **The waves end above the level, not at it** (`reach`). Ended at the level, the water's edge would stand still. From
+  `R (1 + 1 / 0.8)` up there are none, by which the crests of two waves in a hundred just come up to R. A depth is therefore told from there: at
+  rest the ground may be dry and its depth below 0.
+- The heights agree with the integrated spectrum in 10 m and 3 m of water within 5 %.
+- **How many break is asked of the waves as they come in**, not of what the depth has left of them, which counts next to none as broken at the
+  water's edge. Where they stand higher than Hm they are held to it.
+- **Left out**: a wave keeps its length and its heading as it comes in, and does not grow before it breaks.
+
 ## The height at a place
 
 `CWaveField` evaluates the three widest patches at 128^2, which holds every wave longer than a metre. The waves also move the water sideways, so the
 height at a place is that of the water whose shift ends there, found in four rounds. Against the waves summed one by one it is within 3 cm at 8 m/s.
 
+- **By a shore, ask with the depth of the water there.** The field knows no ground.
 - **A cubic B-spline reads the grid**, its prefilter multiplied into the spectrum, where it costs nothing. Catmull-Rom was 7 cm off: the shortest waves are three grid places long.
 - A release build on one core of a Ryzen desktop: 0.75 ms for a new time, 0.3 us for a height, 8 ms for a new wind.
