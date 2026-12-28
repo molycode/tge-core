@@ -93,11 +93,19 @@ struct SMaterialProperties final
 	// TGE_materials_height extension: how far under the surface the height map's lowest texel lies, in metres
 	float heightScale{ 0.0f };
 
+	// TGE_materials_sway extension: how a plant goes in the world's wind about its instance's origin, not at all at a height of 0.
+	// Lengths in the mesh's units, as its thickness is: an instance twice as large goes twice as far.
+	// Its trunk and its leaves take the same values but for the flutter, or they come apart.
+	float swayHeight{ 0.0f };    // from the origin to its top, which also says how fast it swings
+	float swayBend{ 0.0f };      // its top's way in a wind of 10 m/s
+	float swayBranches{ 0.0f };  // that a branch's tip swings about its own place in the gusts of the same wind
+	float swayFlutter{ 0.0f };   // that a leaf goes to and fro in the same wind
+
 	float pointSize{ PointSize };  // pixels, POINTS topology only
 
 	bool operator==(SMaterialProperties const&) const = default;
 };
 
 // Size only: at this field count per-offset pins would be noise, so a same-size reorder still passes here.
-static_assert(sizeof(SMaterialProperties) == 200 && alignof(SMaterialProperties) == 4);
+static_assert(sizeof(SMaterialProperties) == 216 && alignof(SMaterialProperties) == 4);
 } // namespace Tge::Material
