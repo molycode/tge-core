@@ -5,6 +5,7 @@
 #include <tge/logging/loggers.hpp>
 #include <tge/memory/tracking.hpp>
 #include <algorithm>
+#include <format>
 #include <string>
 
 namespace Tge::Command
@@ -85,25 +86,56 @@ bool CRegistry::Execute(std::string_view commandLine)
 
 	if (!tokens.empty())
 	{
-		std::string const& verb{ tokens[0] };
+		SCommand const* const pCommand{ Find(tokens[0]) };
 
-		for (IGroup const* pGroup : m_groups)
+		if (pCommand != nullptr)
 		{
-			if (!executed)
-			{
-				auto const& commands{ pGroup->GetCommands() };
-				auto const it{ commands.find(verb) };
-
-				if (it != commands.end())
-				{
-					it->second(tokens);
-					executed = true;
-				}
-			}
+			pCommand->callback(tokens);
+			executed = true;
 		}
 	}
 
 	return executed;
+}
+
+//////////////////////////////////////////////////////////////////////////
+std::string CRegistry::GetUsage(std::string_view name) const
+{
+	std::string const     verb{ name };
+	SCommand const* const pCommand{ Find(verb) };
+	std::string           usage;
+
+	if (pCommand != nullptr)
+	{
+		for (std::string const& one : pCommand->usages)
+		{
+			usage += std::format("{}{} {}", usage.empty() ? "" : " | ", verb, one);
+		}
+	}
+
+	return usage.empty() ? verb : usage;
+}
+
+//////////////////////////////////////////////////////////////////////////
+SCommand const* CRegistry::Find(std::string const& name) const
+{
+	SCommand const* pFound{ nullptr };
+
+	for (IGroup const* pGroup : m_groups)
+	{
+		if (pFound == nullptr)
+		{
+			auto const& commands{ pGroup->GetCommands() };
+			auto const it{ commands.find(name) };
+
+			if (it != commands.end())
+			{
+				pFound = &it->second;
+			}
+		}
+	}
+
+	return pFound;
 }
 
 //////////////////////////////////////////////////////////////////////////

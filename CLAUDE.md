@@ -19,7 +19,7 @@ All types live under `Tge::` with feature-based sub-namespaces:
 - `Tge::Threading::` - Job system (CJobGroup, CThreadPool, IJob) and an event loop for waiting (CEventLoop)
 - `Tge::IO::` - File, path, directory, binary streams (CFile, CPath, CDirectory); user folders, whole-file reads and atomic writes, a file's stamp, folder watches (GetUserFolder, ReadWholeFile, WriteFileAtomically, GetFileStamp, IsBusy, CDirectoryWatch)
 - `Tge::Process::` - Child processes for Linux and Windows, started and seen to end, and stopped only where started stoppable (CChildProcess, COutputFile, SProcessSpec, SExitStatus, IsRunnable, GetProgramPath)
-- `Tge::Command::` - Console command registration and dispatch (ICommandRegistry, ICommandGroup, gRegistry)
+- `Tge::Command::` - Console command registration and dispatch, each with its description and usages (IRegistry, IGroup, SCommand, gRegistry)
 - `Tge::Events::` - Typed publish/subscribe dispatch (ISystem, gEvents)
 - `Tge::Geometry::` - Mesh vocabulary (SVertex, SSkinVertex, SMorphDelta, EPrimitiveTopology)
 - `Tge::Material::` - Material vocabulary (SMaterialProperties, STextureTransform, ETextureSlot)

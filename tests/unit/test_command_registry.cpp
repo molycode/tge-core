@@ -169,3 +169,28 @@ TEST_F(CCommandRegistryTest, GetGroupsExposesEachCreatedGroupAndItsCommands)
 	ASSERT_NE(pFound, nullptr);
 	EXPECT_EQ(pFound->GetCommands().size(), 2u);
 }
+
+//////////////////////////////////////////////////////////////////////////
+TEST_F(CCommandRegistryTest, ACommandKeepsWhatItWasDescribedWith)
+{
+	Command::IGroup* pGroup{ MakeGroup("units") };
+	pGroup->RegisterCommand("dof", "Depth of field", { "<on|off>", "focus <metres>" }, [](std::vector<std::string> const&) {});
+	pGroup->RegisterCommand("bare", [](std::vector<std::string> const&) {});
+
+	Command::SCommand const& described{ pGroup->GetCommands().at("dof") };
+
+	EXPECT_EQ(described.description, "Depth of field");
+	EXPECT_EQ(described.usages, (std::vector<std::string>{ "<on|off>", "focus <metres>" }));
+	EXPECT_TRUE(pGroup->GetCommands().at("bare").description.empty());
+}
+
+//////////////////////////////////////////////////////////////////////////
+TEST_F(CCommandRegistryTest, TheUsageNamesTheCommandInEachWayToCallIt)
+{
+	Command::IGroup* pGroup{ MakeGroup("units") };
+	pGroup->RegisterCommand("dof", "Depth of field", { "<on|off>", "focus <metres>" }, [](std::vector<std::string> const&) {});
+	pGroup->RegisterCommand("bare", [](std::vector<std::string> const&) {});
+
+	EXPECT_EQ(Command::gRegistry->GetUsage("dof"), "dof <on|off> | dof focus <metres>");
+	EXPECT_EQ(Command::gRegistry->GetUsage("bare"), "bare");
+}

@@ -3,6 +3,7 @@
 #include <tge/command/group.hpp>
 #include <tge/color.hpp>
 #include <tge/non_copyable.hpp>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -22,6 +23,10 @@ public:
 	virtual bool Execute(std::string_view commandLine) = 0;
 
 	virtual std::vector<IGroup*> const& GetGroups() const = 0;
+
+	// Every way to call the command in one line, "dof <on|off> | dof focus <metres>": the text a command answers wrong
+	// arguments with is then the one a frontend shows. The bare name where nothing is known to follow it.
+	virtual std::string GetUsage(std::string_view name) const = 0;
 
 protected:
 

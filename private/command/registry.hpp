@@ -17,11 +17,15 @@ public:
 	void DestroyGroup(IGroup* pGroup) override;
 	bool Execute(std::string_view commandLine) override;
 	std::vector<IGroup*> const& GetGroups() const override { return m_groups; }
+	std::string GetUsage(std::string_view name) const override;
 	// ~Tge::Command::IRegistry
 
 	void Terminate();
 
 private:
+
+	// The first group's that has it; null for none.
+	SCommand const* Find(std::string const& name) const;
 
 	std::vector<IGroup*> m_groups;
 };
