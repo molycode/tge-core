@@ -13,6 +13,7 @@ add_executable(TgeCoreUnitTests
 	main.cpp
 	test_event_system.cpp
 	test_exposure_curve.cpp
+	test_flicker.cpp
 	test_guid.cpp
 	test_hash_name.cpp
 	test_intersection.cpp
@@ -60,6 +61,7 @@ target_link_libraries(TgeCoreUnitTests
 		GTest::gtest
 		Tge::Events
 		Tge::Exposure
+		Tge::Light
 		Tge::Math
 		Tge::Model
 		Tge::Command

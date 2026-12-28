@@ -24,7 +24,7 @@ All types live under `Tge::` with feature-based sub-namespaces:
 - `Tge::Geometry::` - Mesh vocabulary (SVertex, SSkinVertex, SMorphDelta, EPrimitiveTopology)
 - `Tge::Material::` - Material vocabulary (SMaterialProperties, STextureTransform, ETextureSlot)
 - `Tge::Entity::` - Entity-handle vocabulary (SEntity)
-- `Tge::Light::` - Punctual-light vocabulary (SLight)
+- `Tge::Light::` - Punctual-light vocabulary, and a flame's unsteadiness as a function of time (SLight, SFlicker, GetFlickerMoment)
 - `Tge::Probe::` - Probe-adjustment vocabulary (SAdjustmentVolume)
 - `Tge::Particles::` - Particle-emitter vocabulary (SEmitter)
 - `Tge::Wind::` - The world's wind, one for everything that moves in it: what it is, and how it blows at a place and a time (SWind, CWindClock, SWindMoment, GetVelocity)
@@ -66,7 +66,7 @@ All public headers use `<tge/...>` prefix:
 | TgeGeometry | INTERFACE | TgeMath | Mesh vocabulary shared by producers (loaders) and consumers (renderers) |
 | TgeMaterial | INTERFACE | TgeMath | Material vocabulary shared by producers and consumers |
 | TgeEntity | INTERFACE | TgeBase | Entity-handle vocabulary shared by a scene and whatever animates it |
-| TgeLight | INTERFACE | TgeMath | Punctual-light vocabulary shared by producers (loaders) and consumers (renderers) |
+| TgeLight | STATIC | TgeMath | Punctual-light vocabulary shared by producers (loaders) and consumers (renderers), and how a light flickers at a time |
 | TgeProbe | INTERFACE | TgeMath | Probe-adjustment vocabulary shared by producers (loaders, scenes) and consumers (renderers) |
 | TgeParticles | INTERFACE | TgeBase | Particle-emitter vocabulary shared by producers (loaders, scenes) and consumers (renderers) |
 | TgeWind | STATIC | TgeMath | The world's wind and its gusts at a place and a time (`docs/wind.md`), shared by scenes, renderers and whatever else moves in it |

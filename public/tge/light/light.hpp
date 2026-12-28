@@ -1,5 +1,6 @@
 #pragma once
 
+#include <tge/light/flicker.hpp>
 #include <tge/math/constants.hpp>
 #include <tge/math/types.hpp>
 #include <cstdint>
@@ -36,11 +37,12 @@ struct SLight final
 
 	float      specularScale{ 1.0f };              // [0, 1] of its direct specular
 	float      volumetricScale{ 1.0f };            // of what it scatters in fog
+	SFlicker   flicker{};                          // any but a directional light's
 	uint8_t    channels{ DefaultChannels };        // a bit a channel, of NumChannels
 	bool       castsShadows{ true };
 };
 
-static_assert(sizeof(SLight) == 60 && alignof(SLight) == 4);
+static_assert(sizeof(SLight) == 72 && alignof(SLight) == 4);
 
 static_assert(static_cast<uint32_t>(SLight::EType::Directional) == 0u);
 static_assert(static_cast<uint32_t>(SLight::EType::Point)       == 1u);

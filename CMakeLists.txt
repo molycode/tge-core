@@ -625,19 +625,18 @@ target_link_libraries(TgeEntity
 )
 
 # ============================================================================
-# TgeLight (INTERFACE - header-only light vocabulary)
+# TgeLight (STATIC - the light vocabulary, and how a light flickers at a time)
 # ============================================================================
-file(GLOB TgeLight_HEADERS CONFIGURE_DEPENDS
+file(GLOB TgeLight_FILES CONFIGURE_DEPENDS
+	private/light/*.cpp
 	public/tge/light/*.hpp
 )
 
-add_library(TgeLight INTERFACE)
+add_library(TgeLight STATIC ${TgeLight_FILES})
 add_library(Tge::Light ALIAS TgeLight)
 
-target_sources(TgeLight PRIVATE ${TgeLight_HEADERS})
-
 target_link_libraries(TgeLight
-	INTERFACE Tge::Math
+	PUBLIC Tge::Math
 )
 
 # ============================================================================
