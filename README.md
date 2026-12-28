@@ -159,8 +159,9 @@ gLog.Warning(Tge::Logging::ETarget::All,   "Everywhere (default)");
 
 `ETarget` is a bitflag: `Terminal`, `File`, `Console` (application listener), `All`, `None`.
 
-The log system writes to `logs/tge_YYYY-MM-DD_HH-MM-SS.log` when initialized. On Windows, `Initialize` switches the
-console's output to UTF-8 with ANSI colours, and `Terminate` gives the console back as it found it.
+The log system writes to `logs/tge_YYYY-MM-DD_HH-MM-SS.log` when initialized, and `GetLogFilePath()` names that file. On
+Windows, `Initialize` switches the console's output to UTF-8 with ANSI colours, and `Terminate` gives the console back as
+it found it.
 
 A warning's yellow, an error's red and a channel's own colour go only to an output that is a terminal: `Initialize` asks
 once for stdout and once for stderr, and a file or a pipe gets plain lines. An output that shows colours without being a

@@ -155,6 +155,28 @@ TEST_F(CLogListenerTest, HistorySkipDeliversNothingLoggedBeforeRegistration)
 	EXPECT_EQ(CountDelivered("before"), 0u);
 }
 
+// Negative control: the path kept past Terminate, and a file nobody writes any more is still named.
+TEST_F(CLogListenerTest, TheLogFileIsNamedWhileItIsWritten)
+{
+	std::filesystem::path const folder{ FreshFolder("tge_log_path") };
+
+	EXPECT_TRUE(GetLogSystem().GetLogFilePath().empty());
+
+	GetLogSystem().Terminate();
+	GetLogSystem().Initialize("test", folder.string(), "", ETimestampMode::Elapsed);
+
+	std::filesystem::path const file{ GetLogSystem().GetLogFilePath() };
+
+	EXPECT_EQ(file.parent_path(), folder);
+	EXPECT_TRUE(std::filesystem::is_regular_file(file));
+
+	GetLogSystem().Terminate();
+
+	EXPECT_TRUE(GetLogSystem().GetLogFilePath().empty());
+
+	GetLogSystem().Initialize("test", "", "", ETimestampMode::Elapsed);
+}
+
 // The logs folder's path joins the file name as it is, never as part of a format.
 // Negative control: format the whole path with strftime again, and the file goes to a folder named after the year.
 TEST_F(CLogListenerTest, APercentSignInTheLogsFolderIsTakenLiterally)

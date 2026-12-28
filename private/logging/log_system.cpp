@@ -403,7 +403,11 @@ void CLogSystem::Initialize(std::string_view prefix, std::string_view logsDir, s
 				std::filesystem::path const file{ std::filesystem::path{ logsDir } / std::format("{}_{}.log", prefix, stamp) };
 				GetLogFile().open(file, std::ios::out | std::ios::app);
 
-				if (!GetLogFile().is_open())
+				if (GetLogFile().is_open())
+				{
+					m_logFilePath = file;
+				}
+				else
 				{
 					fileProblem = std::format("Cannot open the log file '{}'", file.string());
 				}
@@ -436,6 +440,8 @@ void CLogSystem::Terminate()
 		GetLogFile().flush();
 		GetLogFile().close();
 	}
+
+	m_logFilePath.clear();
 
 	RestoreConsole();
 }
@@ -626,6 +632,14 @@ bool CLogSystem::IsInitialized() const
 ETimestampMode CLogSystem::GetTimestampMode() const
 {
 	return m_timestampMode;
+}
+
+//////////////////////////////////////////////////////////////////////////
+std::filesystem::path CLogSystem::GetLogFilePath() const
+{
+	std::lock_guard lock(GetMutex());
+
+	return m_logFilePath;
 }
 
 //////////////////////////////////////////////////////////////////////////
@@ -921,6 +935,7 @@ void CLogSystem::Initialize(std::string_view, std::string_view, std::string_view
 void CLogSystem::Terminate() {}
 bool CLogSystem::IsInitialized() const { return false; }
 ETimestampMode CLogSystem::GetTimestampMode() const { return ETimestampMode::Elapsed; }
+std::filesystem::path CLogSystem::GetLogFilePath() const { return {}; }
 uint64_t CLogSystem::Register(std::string_view) { return 0; }
 bool CLogSystem::SetLogLevel(std::string_view, ELogLevel) { return false; }
 void CLogSystem::SetAllLogLevels(ELogLevel) {}
