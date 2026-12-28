@@ -25,6 +25,7 @@ add_executable(TgeCoreUnitTests
 	test_module_graph.cpp
 	test_mpsc_queue.cpp
 	test_verify.cpp
+	test_wind.cpp
 )
 
 # These start threads of their own, which a build without threads cannot.
@@ -64,6 +65,7 @@ target_link_libraries(TgeCoreUnitTests
 		Tge::Command
 		Tge::Logging
 		Tge::Lifecycle
+		Tge::Wind
 )
 
 # The dispatcher and the module graph are private by design; reaching in beats widening a public header.

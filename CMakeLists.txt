@@ -673,19 +673,18 @@ target_link_libraries(TgeParticles
 )
 
 # ============================================================================
-# TgeWind (INTERFACE - header-only wind vocabulary)
+# TgeWind (STATIC - the world's wind, and how it blows at a place and a time)
 # ============================================================================
-file(GLOB TgeWind_HEADERS CONFIGURE_DEPENDS
+file(GLOB TgeWind_FILES CONFIGURE_DEPENDS
+	private/wind/*.cpp
 	public/tge/wind/*.hpp
 )
 
-add_library(TgeWind INTERFACE)
+add_library(TgeWind STATIC ${TgeWind_FILES})
 add_library(Tge::Wind ALIAS TgeWind)
 
-target_sources(TgeWind PRIVATE ${TgeWind_HEADERS})
-
 target_link_libraries(TgeWind
-	INTERFACE Tge::Base
+	PUBLIC Tge::Math
 )
 
 # ============================================================================

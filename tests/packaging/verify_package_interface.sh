@@ -218,6 +218,7 @@ for artifact in lib/cmake/TgeCore/TgeCoreConfig.cmake \
                 lib/libTgeThreading.a \
                 lib/libTgeIO.a \
                 lib/libTgeProcess.a \
+                lib/libTgeWind.a \
                 lib/libTgeWater.a \
                 lib/libTgeCommand.a \
                 lib/libTgeInit.a \
