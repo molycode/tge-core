@@ -143,17 +143,66 @@ bool DoTouch(STile const& one, STile const& other)
 
 // Asks for each sample without ground to be given what the nearest one with some has: carry(from, to).
 //////////////////////////////////////////////////////////////////////////
+// Of a tile's quads whether each is missing.
+std::vector<uint8_t> FindMissing(STile const& tile)
+{
+	std::vector<uint8_t> isMissing(size_t{ QuadsPerTile } * QuadsPerTile, 0u);
+
+	for (uint32_t quad{ 0u }; quad < isMissing.size() && !tile.holes.empty(); ++quad)
+	{
+		isMissing[quad] = static_cast<uint8_t>((tile.holes[quad / 32u] >> (quad % 32u)) & 1u);
+	}
+
+	return isMissing;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// HasGroundAt of all its samples, for less than that asked of each.
+std::vector<uint8_t> FindGround(STile const& tile)
+{
+	std::vector<uint8_t> hasGround(SamplesPerTile, tile.holes.empty() ? uint8_t{ 1u } : uint8_t{ 0u });
+
+	if (!tile.holes.empty())
+	{
+		std::vector<uint8_t> const isMissing{ FindMissing(tile) };
+
+		for (uint32_t z{ 0u }; z < QuadsPerTile; ++z)
+		{
+			uint8_t const* const pQuads{ isMissing.data() + size_t{ z } * QuadsPerTile };
+			uint8_t* const       pLeast{ hasGround.data() + size_t{ z } * SamplesPerSide };
+			uint8_t* const       pMost{ pLeast + SamplesPerSide };
+
+			for (uint32_t const beyond : { 0u, 1u })
+			{
+				for (uint32_t x{ 0u }; x < QuadsPerTile; ++x)
+				{
+					pLeast[x + beyond] |= static_cast<uint8_t>(pQuads[x] ^ 1u);
+					pMost[x + beyond]  |= static_cast<uint8_t>(pQuads[x] ^ 1u);
+				}
+			}
+		}
+	}
+
+	return hasGround;
+}
+
+//////////////////////////////////////////////////////////////////////////
 void SpreadOverHoles(STile const& tile, auto const& carry)
 {
 	std::vector<uint32_t> reached;
-	std::vector<uint8_t>  isReached(SamplesPerTile);
+	std::vector<uint8_t>  isReached{ tile.holes.empty() ? std::vector<uint8_t>{} : FindGround(tile) };
 
-	for (uint32_t i{ 0u }; i < SamplesPerTile && !tile.holes.empty(); ++i)
+	// From the rims: what lies amid the ground leads nowhere.
+	for (uint32_t i{ 0u }; i < isReached.size(); ++i)
 	{
-		if (HasGroundAt(tile, i % SamplesPerSide, i / SamplesPerSide))
+		uint32_t const x{ i % SamplesPerSide };
+		uint32_t const z{ i / SamplesPerSide };
+
+		if (isReached[i] != 0u
+		    && ((x > 0u && isReached[i - 1u] == 0u) || (x < QuadsPerTile && isReached[i + 1u] == 0u) || (z > 0u && isReached[i - SamplesPerSide] == 0u)
+		        || (z < QuadsPerTile && isReached[i + SamplesPerSide] == 0u)))
 		{
 			reached.emplace_back(i);
-			isReached[i] = 1u;
 		}
 	}
 
@@ -540,53 +589,62 @@ void CHeightField::FillParent(SNode& node) const
 {
 	node.tile.heights.resize(SamplesPerTile);
 
-	std::vector<uint8_t> hasHeight(SamplesPerTile);
+	bool const isWhole{ std::ranges::all_of(node.children, [this](uint32_t const child) { return child != InvalidIndex && m_nodes[child]->tile.holes.empty(); }) };
+
+	std::vector<uint8_t> hasHeight(isWhole ? 0u : SamplesPerTile);
 
 	for (uint32_t child{ 0u }; child < node.children.size(); ++child)
 	{
 		if (node.children[child] != InvalidIndex)
 		{
-			STile const& finer{ m_nodes[node.children[child]]->tile };
+			STile const&               finer{ m_nodes[node.children[child]]->tile };
+			std::vector<uint8_t> const hasGround{ isWhole ? std::vector<uint8_t>{} : FindGround(finer) };
 
 			node.tile.kinds.resize(finer.kinds.empty() ? node.tile.kinds.size() : SamplesPerTile, uint16_t{ 0u });
 
-			for (uint32_t i{ 0u }; i < (HalfTile + 1u) * (HalfTile + 1u); ++i)
+			for (uint32_t z{ 0u }; z <= HalfTile; ++z)
 			{
-				uint32_t const x{ i % (HalfTile + 1u) };
-				uint32_t const z{ i / (HalfTile + 1u) };
+				uint32_t const first{ (HalfTile * (child >> 1u) + z) * SamplesPerSide + HalfTile * (child & 1u) };
+				uint32_t const from{ 2u * z * SamplesPerSide };
 
-				if (HasGroundAt(finer, 2u * x, 2u * z))
+				for (uint32_t x{ 0u }; x <= HalfTile; ++x)
 				{
-					uint32_t const sample{ (HalfTile * (child >> 1u) + z) * SamplesPerSide + HalfTile * (child & 1u) + x };
-
-					node.tile.heights[sample] = GetSample(finer, 2u * x, 2u * z);
-					hasHeight[sample]         = 1u;
-
-					if (!node.tile.kinds.empty())
+					if (isWhole || hasGround[from + 2u * x] != 0u)
 					{
-						node.tile.kinds[sample] = GetKinds(finer, 2u * z * SamplesPerSide + 2u * x);
+						node.tile.heights[first + x] = finer.heights[from + 2u * x];
+
+						if (!isWhole)
+						{
+							hasHeight[first + x] = 1u;
+						}
+
+						if (!node.tile.kinds.empty())
+						{
+							node.tile.kinds[first + x] = GetKinds(finer, from + 2u * x);
+						}
 					}
 				}
 			}
 		}
 	}
 
-	for (uint32_t z{ 0u }; z < QuadsPerTile; ++z)
+	std::array<std::vector<uint8_t>, 4> isMissing{};
+
+	for (uint32_t child{ 0u }; child < node.children.size() && !isWhole; ++child)
+	{
+		isMissing[child] = (node.children[child] != InvalidIndex) ? FindMissing(m_nodes[node.children[child]]->tile)
+		                                                          : std::vector<uint8_t>(size_t{ QuadsPerTile } * QuadsPerTile, uint8_t{ 1u });
+	}
+
+	for (uint32_t z{ 0u }; z < QuadsPerTile && !isWhole; ++z)
 	{
 		for (uint32_t x{ 0u }; x < QuadsPerTile; ++x)
 		{
-			uint32_t const child{ node.children[x / HalfTile + 2u * (z / HalfTile)] };
-			uint32_t const corner{ z * SamplesPerSide + x };
-			uint32_t       numMissing{ 4u };
-
-			if (child != InvalidIndex)
-			{
-				STile const&      finer{ m_nodes[child]->tile };
-				Math::UVec2 const first{ 2u * (x % HalfTile), 2u * (z % HalfTile) };
-
-				numMissing = static_cast<uint32_t>(IsHole(finer, first.x, first.y)) + static_cast<uint32_t>(IsHole(finer, first.x + 1u, first.y))
-				           + static_cast<uint32_t>(IsHole(finer, first.x, first.y + 1u)) + static_cast<uint32_t>(IsHole(finer, first.x + 1u, first.y + 1u));
-			}
+			std::vector<uint8_t> const& isFinerMissing{ isMissing[x / HalfTile + 2u * (z / HalfTile)] };
+			uint32_t const              corner{ z * SamplesPerSide + x };
+			uint32_t const              finer{ 2u * (z % HalfTile) * QuadsPerTile + 2u * (x % HalfTile) };
+			uint32_t const              numMissing{ uint32_t{ isFinerMissing[finer] } + isFinerMissing[finer + 1u] + isFinerMissing[finer + QuadsPerTile]
+				                                    + isFinerMissing[finer + QuadsPerTile + 1u] };
 
 			bool const hasCorners{ (hasHeight[corner] & hasHeight[corner + 1u] & hasHeight[corner + SamplesPerSide] & hasHeight[corner + SamplesPerSide + 1u]) != 0u };
 
@@ -812,23 +870,40 @@ void CHeightField::FindError(SNode& node) const
 	{
 		if (node.children[child] != InvalidIndex)
 		{
-			SNode const&      finer{ *m_nodes[node.children[child]] };
-			bool const        hasHoles{ !finer.tile.holes.empty() };
-			Math::UVec2 const first{ HalfTile * (child & 1u), HalfTile * (child >> 1u) };
-			int32_t           furthest{ 0 };  // twice, in steps of the heights
+			SNode const& finer{ *m_nodes[node.children[child]] };
+			int32_t      furthest{ 0 };  // twice, in steps of the heights
 
-			for (uint32_t i{ 0u }; i < SamplesPerTile; ++i)
+			std::vector<uint8_t> const hasGround{ finer.tile.holes.empty() ? std::vector<uint8_t>{} : FindGround(finer.tile) };
+
+			for (uint32_t z{ 0u }; z < SamplesPerSide; ++z)
 			{
-				Math::UVec2 const at{ i % SamplesPerSide, i / SamplesPerSide };
+				// Between two samples of the node: along x, along z or along the edge where a quad's triangles meet.
+				size_t const          first{ (size_t{ HalfTile } * (child >> 1u) + z / 2u) * SamplesPerSide + HalfTile * (child & 1u) };
+				uint16_t const* const pLeast{ node.tile.heights.data() + first };
+				uint16_t const* const pMost{ pLeast + size_t{ z % 2u } * SamplesPerSide };
+				uint16_t const* const pFiner{ finer.tile.heights.data() + size_t{ z } * SamplesPerSide };
 
-				if (!hasHoles || HasGroundAt(finer.tile, at.x, at.y))
+				auto const awayAt = [=](uint32_t const x)
 				{
-					// Between two samples of the node: along x, along z or along the edge where a quad's triangles meet.
-					Math::UVec2 const least{ first + at / 2u };
-					Math::UVec2 const odd{ at % 2u };
-					int32_t const     surface{ GetSample(node.tile, least.x + odd.x, least.y) + GetSample(node.tile, least.x, least.y + odd.y) };
+					return Math::Abs(static_cast<int32_t>(pLeast[x / 2u + x % 2u]) + static_cast<int32_t>(pMost[x / 2u]) - 2 * static_cast<int32_t>(pFiner[x]));
+				};
 
-					furthest = Math::Max(furthest, Math::Abs(surface - 2 * static_cast<int32_t>(finer.tile.heights[i])));
+				if (!hasGround.empty())
+				{
+					for (uint32_t x{ 0u }; x < SamplesPerSide; ++x)
+					{
+						furthest = (hasGround[size_t{ z } * SamplesPerSide + x] != 0u) ? Math::Max(furthest, awayAt(x)) : furthest;
+					}
+				}
+				else
+				{
+					// By twos, which the compiler works out several of at once.
+					for (uint32_t half{ 0u }; half < HalfTile; ++half)
+					{
+						furthest = Math::Max(furthest, Math::Max(awayAt(2u * half), awayAt(2u * half + 1u)));
+					}
+
+					furthest = Math::Max(furthest, awayAt(QuadsPerTile));
 				}
 			}
 
@@ -857,9 +932,23 @@ void CHeightField::FindNormals(SNode& node) const
 		heights[index] = HasGroundAt(from.tile, sample.x, sample.y) ? static_cast<float>(GetGiven(from, sample)) : heights[index];
 	};
 
-	for (uint32_t i{ 0u }; i < SamplesPerTile; ++i)
+	std::vector<uint8_t> const hasGround{ FindGround(node.tile) };
+
+	for (uint32_t z{ 0u }; z < SamplesPerSide; ++z)
 	{
-		Math::UVec2 const sample{ i % SamplesPerSide, i / SamplesPerSide };
+		uint16_t const* const pHeights{ node.tile.heights.data() + size_t{ z } * SamplesPerSide };
+		uint8_t const* const  pGround{ hasGround.data() + size_t{ z } * SamplesPerSide };
+		float* const          pRow{ heights.data() + size_t{ z + 1u } * Width + 1u };
+
+		for (uint32_t x{ 0u }; x < SamplesPerSide; ++x)
+		{
+			pRow[x] = (pGround[x] != 0u) ? static_cast<float>(pHeights[x]) : std::numeric_limits<float>::quiet_NaN();
+		}
+	}
+
+	for (uint32_t i{ 0u }; i < node.givenEdges.size(); ++i)
+	{
+		Math::UVec2 const sample{ GetAlong(static_cast<ESide>(i / SamplesPerSide), i % SamplesPerSide, QuadsPerTile) };
 		take(node, sample, (sample.y + 1u) * Width + sample.x + 1u);
 	}
 
@@ -879,31 +968,42 @@ void CHeightField::FindNormals(SNode& node) const
 		takeBeside(ESide::MostZ, Math::UVec2{ along, 1u }, (Width - 1u) * Width + along + 1u);
 	}
 
-	// Over the two quads on either side, or the one that is there.
-	auto const findRise = [&heights](uint32_t const at, uint32_t const step)
+	// Over the two quads on either side, or the one that is there; without a branch, so that several samples are worked out at once.
+	auto const findRise = [](float const least, float const middle, float const most)
 	{
-		bool const  hasLeast{ !std::isnan(heights[at - step]) };
-		bool const  hasMost{ !std::isnan(heights[at + step]) };
-		float const rise{ (hasMost ? heights[at + step] : heights[at]) - (hasLeast ? heights[at - step] : heights[at]) };
+		float const from{ std::isnan(least) ? middle : least };
+		float const to{ std::isnan(most) ? middle : most };
+		float const share{ (std::isnan(least) || std::isnan(most)) ? 1.0f : 0.5f };
 
-		return (hasLeast && hasMost) ? 0.5f * rise : rise;
+		return std::isnan(middle) ? 0.0f : share * (to - from);
+	};
+
+	auto const pack = [](float const part)
+	{
+		constexpr float Whole{ static_cast<float>(std::numeric_limits<int8_t>::max()) };
+
+		return static_cast<int8_t>(static_cast<int32_t>(part * Whole + std::copysign(0.5f, part)));
 	};
 
 	float const slopeOfStep{ m_heightStep / (m_spacing * static_cast<float>(1u << node.tile.level)) };
 
 	node.normals.resize(SamplesPerTile);
 
-	for (uint32_t i{ 0u }; i < SamplesPerTile; ++i)
+	for (uint32_t row{ 0u }; row < SamplesPerSide; ++row)
 	{
-		uint32_t const at{ (i / SamplesPerSide + 1u) * Width + i % SamplesPerSide + 1u };
-		bool const     hasGround{ !std::isnan(heights[at]) };
-		float const    riseX{ hasGround ? slopeOfStep * findRise(at, 1u) : 0.0f };
-		float const    riseZ{ hasGround ? slopeOfStep * findRise(at, Width) : 0.0f };
+		float const* const   pBelow{ heights.data() + size_t{ row } * Width + 1u };
+		float const* const   pRow{ pBelow + Width };
+		float const* const   pAbove{ pRow + Width };
+		SPackedNormal* const pNormals{ node.normals.data() + size_t{ row } * SamplesPerSide };
 
-		Math::Vec3 const normal{ Math::Normalize(Math::Vec3{ -riseX, 1.0f, -riseZ }) };
-		constexpr float  Whole{ static_cast<float>(std::numeric_limits<int8_t>::max()) };
+		for (uint32_t x{ 0u }; x < SamplesPerSide; ++x)
+		{
+			float const riseX{ slopeOfStep * findRise(pRow[static_cast<int32_t>(x) - 1], pRow[x], pRow[x + 1u]) };
+			float const riseZ{ slopeOfStep * findRise(pBelow[x], pRow[x], pAbove[x]) };
+			float const scale{ -1.0f / std::sqrt(riseX * riseX + 1.0f + riseZ * riseZ) };
 
-		node.normals[i] = SPackedNormal{ .x = static_cast<int8_t>(Math::Round(normal.x * Whole)), .z = static_cast<int8_t>(Math::Round(normal.z * Whole)) };
+			pNormals[x] = SPackedNormal{ .x = pack(riseX * scale), .z = pack(riseZ * scale) };
+		}
 	}
 
 	// A coarser level's ground closes small holes, and is shaded by these samples.
