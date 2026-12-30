@@ -26,6 +26,9 @@ namespace
 constexpr uint32_t MaxLevel{ 16u };
 constexpr uint32_t HalfTile{ QuadsPerTile / 2u };
 
+// A lowest sample over every highest.
+constexpr uint16_t NoGround{ std::numeric_limits<uint16_t>::max() };
+
 // A float holds each whole number up to here, and so each sample's place in steps.
 constexpr int64_t MaxSteps{ 1 << 24 };
 
@@ -302,14 +305,24 @@ std::expected<void, std::string> CHeightField::Initialize(STerrainData&& data)
 	if (result.has_value())
 	{
 		// Of the ground as it was given: a straightened edge would lean on the normals beside it.
-		for (uint32_t index{ 0u }; index < m_nodes.size(); ++index)
+		for (std::shared_ptr<SNode> const& pNode : m_nodes)
 		{
-			FindNormals(index);
+			FindNormals(*pNode);
 		}
 
-		StraightenEdges();
+		for (std::shared_ptr<SNode> const& pNode : m_nodes)
+		{
+			StraightenEdges(*pNode);
+		}
+
+		// The finer ones come first, which a coarser one's go by.
+		for (std::shared_ptr<SNode> const& pNode : m_nodes)
+		{
+			FindHeights(*pNode);
+			FindError(*pNode);
+		}
+
 		FindBounds();
-		FindErrors();
 	}
 	else
 	{
@@ -353,13 +366,13 @@ std::expected<void, std::string> CHeightField::AddTiles(std::vector<STile>& tile
 			break;
 		}
 
-		if (!m_nodes.empty() && GetOrder(m_nodes.back().tile) == GetOrder(tile))
+		if (!m_nodes.empty() && GetOrder(m_nodes.back()->tile) == GetOrder(tile))
 		{
 			result = std::unexpected{ std::format("two tiles are at {}, {} of level {}", tile.place.x, tile.place.y, tile.level) };
 			break;
 		}
 
-		SNode& node{ m_nodes.emplace_back() };
+		SNode& node{ *m_nodes.emplace_back(std::make_shared<SNode>()) };
 		node.tile   = std::move(tile);
 		node.isLeaf = true;
 	}
@@ -370,11 +383,11 @@ std::expected<void, std::string> CHeightField::AddTiles(std::vector<STile>& tile
 //////////////////////////////////////////////////////////////////////////
 std::expected<void, std::string> CHeightField::AddParents()
 {
-	std::expected<void, std::string> result;
-	std::vector<SNode>               tiles{ std::exchange(m_nodes, {}) };
-	uint32_t const                   coarsestTile{ tiles.back().tile.level };
-	auto                             next{ tiles.begin() };
-	std::vector<Math::IVec2>         places;  // of this level's that lie over ones of the level before
+	std::expected<void, std::string>    result;
+	std::vector<std::shared_ptr<SNode>> tiles{ std::exchange(m_nodes, {}) };
+	uint32_t const                      coarsestTile{ tiles.back()->tile.level };
+	auto                                next{ tiles.begin() };
+	std::vector<Math::IVec2>            places;  // of this level's that lie over ones of the level before
 
 	m_numLevels = 0u;
 
@@ -387,24 +400,25 @@ std::expected<void, std::string> CHeightField::AddParents()
 
 		for (Math::IVec2 const& place : places)
 		{
-			SNode& node{ m_nodes.emplace_back() };
+			SNode& node{ *m_nodes.emplace_back(std::make_shared<SNode>()) };
 			node.tile.place = place;
 			node.tile.level = level;
 		}
 
-		for (; next != tiles.end() && next->tile.level == level; ++next)
+		for (; next != tiles.end() && (*next)->tile.level == level; ++next)
 		{
 			m_nodes.emplace_back(std::move(*next));
 		}
 
 		std::span const nodes{ std::span{ m_nodes }.subspan(start) };
-		std::ranges::sort(nodes, {}, [](SNode const& node) { return GetOrder(node.tile); });
+		auto const      orderOf = [](std::shared_ptr<SNode> const& pNode) { return GetOrder(pNode->tile); };
+		std::ranges::sort(nodes, {}, orderOf);
 
-		auto const twice{ std::ranges::adjacent_find(nodes, {}, [](SNode const& node) { return GetOrder(node.tile); }) };
+		auto const twice{ std::ranges::adjacent_find(nodes, {}, orderOf) };
 
 		if (twice != nodes.end())
 		{
-			result = std::unexpected{ std::format("finer tiles lie on the one at {}, {} of level {}", twice->tile.place.x, twice->tile.place.y, level) };
+			result = std::unexpected{ std::format("finer tiles lie on the one at {}, {} of level {}", (*twice)->tile.place.x, (*twice)->tile.place.y, level) };
 		}
 		else if (m_nodes.size() > MaxNodes)
 		{
@@ -413,9 +427,9 @@ std::expected<void, std::string> CHeightField::AddParents()
 
 		places.clear();
 
-		for (SNode const& node : nodes)
+		for (std::shared_ptr<SNode> const& pNode : nodes)
 		{
-			places.emplace_back(GetParentPlace(node.tile.place));
+			places.emplace_back(GetParentPlace(pNode->tile.place));
 		}
 
 		std::ranges::sort(places, {}, [](Math::IVec2 const& place) { return std::pair{ place.y, place.x }; });
@@ -430,7 +444,7 @@ std::expected<void, std::string> CHeightField::AddParents()
 	{
 		for (uint32_t index{ 0u }; index < m_nodes.size(); ++index)
 		{
-			SNode& node{ m_nodes[index] };
+			SNode& node{ *m_nodes[index] };
 
 			// The ones beneath it lie before it, and are whole by now.
 			if (node.isLeaf)
@@ -447,7 +461,7 @@ std::expected<void, std::string> CHeightField::AddParents()
 				node.parent = FindNode(node.tile.level + 1u, GetParentPlace(node.tile.place));
 
 				uint32_t const child{ static_cast<uint32_t>((node.tile.place.x & 1) + 2 * (node.tile.place.y & 1)) };
-				m_nodes[node.parent].children[child] = index;
+				m_nodes[node.parent]->children[child] = index;
 			}
 		}
 	}
@@ -466,7 +480,7 @@ void CHeightField::FillParent(SNode& node) const
 	{
 		if (node.children[child] != InvalidIndex)
 		{
-			STile const& finer{ m_nodes[node.children[child]].tile };
+			STile const& finer{ m_nodes[node.children[child]]->tile };
 
 			node.tile.kinds.resize(finer.kinds.empty() ? node.tile.kinds.size() : SamplesPerTile, uint16_t{ 0u });
 
@@ -501,7 +515,7 @@ void CHeightField::FillParent(SNode& node) const
 
 			if (child != InvalidIndex)
 			{
-				STile const&      finer{ m_nodes[child].tile };
+				STile const&      finer{ m_nodes[child]->tile };
 				Math::UVec2 const first{ 2u * (x % HalfTile), 2u * (z % HalfTile) };
 
 				numMissing = static_cast<uint32_t>(IsHole(finer, first.x, first.y)) + static_cast<uint32_t>(IsHole(finer, first.x + 1u, first.y))
@@ -525,8 +539,10 @@ std::expected<void, std::string> CHeightField::CheckSizes()
 {
 	std::expected<void, std::string> result;
 
-	for (SNode& node : m_nodes)
+	for (std::shared_ptr<SNode> const& pNode : m_nodes)
 	{
+		SNode& node{ *pNode };
+
 		for (uint32_t side{ 0u }; side < NumSides && result.has_value(); ++side)
 		{
 			Math::IVec2 place{ node.tile.place + Beyond[side] };
@@ -540,7 +556,7 @@ std::expected<void, std::string> CHeightField::CheckSizes()
 				beside = FindNode(level, place);
 			}
 
-			bool const isCoarser{ beside != InvalidIndex && m_nodes[beside].isLeaf && level > node.tile.level };
+			bool const isCoarser{ beside != InvalidIndex && m_nodes[beside]->isLeaf && level > node.tile.level };
 
 			if (isCoarser && level == node.tile.level + 1u)
 			{
@@ -565,9 +581,9 @@ std::expected<void, std::string> CHeightField::CheckEdges() const
 
 	for (uint32_t index{ 0u }; index < m_nodes.size(); ++index)
 	{
-		STile const& tile{ m_nodes[index].tile };
+		STile const& tile{ m_nodes[index]->tile };
 
-		for (uint32_t i{ 0u }; i < NumSides * QuadsPerTile && m_nodes[index].isLeaf; ++i)
+		for (uint32_t i{ 0u }; i < NumSides * QuadsPerTile && m_nodes[index]->isLeaf; ++i)
 		{
 			// Each side's first sample is another's last.
 			uint32_t const    along{ i % QuadsPerTile };
@@ -593,8 +609,8 @@ std::expected<void, std::string> CHeightField::CheckEdges() const
 
 	if (differ != samples.end())
 	{
-		STile const& one{ m_nodes[differ->node].tile };
-		STile const& other{ m_nodes[std::next(differ)->node].tile };
+		STile const& one{ m_nodes[differ->node]->tile };
+		STile const& other{ m_nodes[std::next(differ)->node]->tile };
 
 		result = std::unexpected{ std::format("the tiles at {}, {} of level {} and {}, {} of level {} differ where they meet", one.place.x, one.place.y, one.level,
 		                                      other.place.x, other.place.y, other.level) };
@@ -604,38 +620,84 @@ std::expected<void, std::string> CHeightField::CheckEdges() const
 }
 
 //////////////////////////////////////////////////////////////////////////
-void CHeightField::StraightenEdges()
+void CHeightField::StraightenEdges(SNode& node) const
 {
-	for (SNode& node : m_nodes)
+	for (uint32_t side{ 0u }; side < NumSides; ++side)
 	{
-		for (uint32_t side{ 0u }; side < NumSides; ++side)
+		if ((node.coarserSides & (1u << side)) != 0u)
 		{
-			if ((node.coarserSides & (1u << side)) != 0u)
+			auto const sampleAt = [&node, side](uint32_t const along) -> uint16_t&
 			{
-				auto const sampleAt = [&node, side](uint32_t const along) -> uint16_t&
+				Math::UVec2 const sample{ GetAlong(static_cast<ESide>(side), along, QuadsPerTile) };
+
+				return node.tile.heights[sample.y * SamplesPerSide + sample.x];
+			};
+
+			Math::IVec2 const place{ GetParentPlace(node.tile.place + Beyond[side]) };
+			STile const&      coarser{ m_nodes[FindNode(node.tile.level + 1u, place)]->tile };
+			Math::IVec2 const first{ (node.tile.place - 2 * place) * static_cast<int32_t>(QuadsPerTile) };
+
+			// Where a hole of this tile ends the coarser one alone may have the ground's height.
+			auto const findShared = [&](uint32_t const along)
+			{
+				Math::UVec2 const sample{ (first + Math::IVec2{ GetAlong(static_cast<ESide>(side), along, QuadsPerTile) }) / 2 };
+
+				return HasGroundAt(coarser, sample.x, sample.y) ? GetSample(coarser, sample.x, sample.y) : sampleAt(along);
+			};
+
+			for (uint32_t along{ 1u }; along < QuadsPerTile; along += 2u)
+			{
+				sampleAt(along) = std::midpoint(findShared(along - 1u), findShared(along + 1u));
+			}
+		}
+	}
+}
+
+//////////////////////////////////////////////////////////////////////////
+void CHeightField::FindHeights(SNode& node) const
+{
+	node.lowest  = NoGround;
+	node.highest = 0u;
+
+	for (uint32_t index{ 0u }; index < PatchesPerTile; ++index)
+	{
+		SPatch&           patch{ node.patches[index] };
+		Math::UVec2 const from{ QuadsPerPatch * (index % PatchesPerSide), QuadsPerPatch * (index / PatchesPerSide) };
+
+		patch        = SPatch{};
+		patch.lowest = NoGround;
+
+		for (uint32_t z{ from.y }; z < from.y + QuadsPerPatch; ++z)
+		{
+			for (uint32_t x{ from.x }; x < from.x + QuadsPerPatch; ++x)
+			{
+				if (IsHole(node.tile, x, z))
 				{
-					Math::UVec2 const sample{ GetAlong(static_cast<ESide>(side), along, QuadsPerTile) };
-
-					return node.tile.heights[sample.y * SamplesPerSide + sample.x];
-				};
-
-				Math::IVec2 const place{ GetParentPlace(node.tile.place + Beyond[side]) };
-				STile const&      coarser{ m_nodes[FindNode(node.tile.level + 1u, place)].tile };
-				Math::IVec2 const first{ (node.tile.place - 2 * place) * static_cast<int32_t>(QuadsPerTile) };
-
-				// Where a hole of this tile ends the coarser one alone may have the ground's height.
-				auto const findShared = [&](uint32_t const along)
+					patch.hasHoles = true;
+				}
+				else
 				{
-					Math::UVec2 const sample{ (first + Math::IVec2{ GetAlong(static_cast<ESide>(side), along, QuadsPerTile) }) / 2 };
+					auto const [low, high]{ std::minmax({ GetSample(node.tile, x, z), GetSample(node.tile, x + 1u, z), GetSample(node.tile, x, z + 1u),
+						                                  GetSample(node.tile, x + 1u, z + 1u) }) };
 
-					return HasGroundAt(coarser, sample.x, sample.y) ? GetSample(coarser, sample.x, sample.y) : sampleAt(along);
-				};
-
-				for (uint32_t along{ 1u }; along < QuadsPerTile; along += 2u)
-				{
-					sampleAt(along) = std::midpoint(findShared(along - 1u), findShared(along + 1u));
+					patch.isEmpty = false;
+					patch.lowest  = Math::Min(patch.lowest, low);
+					patch.highest = Math::Max(patch.highest, high);
 				}
 			}
+		}
+
+		node.lowest  = Math::Min(node.lowest, patch.lowest);
+		node.highest = Math::Max(node.highest, patch.highest);
+	}
+
+	// Of every second sample alone it would miss the peaks between them.
+	for (uint32_t const child : node.children)
+	{
+		if (child != InvalidIndex)
+		{
+			node.lowest  = Math::Min(node.lowest, m_nodes[child]->lowest);
+			node.highest = Math::Max(node.highest, m_nodes[child]->highest);
 		}
 	}
 }
@@ -643,70 +705,23 @@ void CHeightField::StraightenEdges()
 //////////////////////////////////////////////////////////////////////////
 void CHeightField::FindBounds()
 {
-	constexpr uint16_t Highest{ std::numeric_limits<uint16_t>::max() };
-
 	Math::DVec2 least{ std::numeric_limits<double>::max() };
 	Math::DVec2 most{ std::numeric_limits<double>::lowest() };
-	uint16_t    lowest{ Highest };
+	uint16_t    lowest{ NoGround };
 	uint16_t    highest{ 0u };
 
-	for (SNode& node : m_nodes)
+	for (std::shared_ptr<SNode> const& pNode : m_nodes)
 	{
-		node.lowest  = Highest;
-		node.highest = 0u;
-
-		for (uint32_t index{ 0u }; index < PatchesPerTile; ++index)
+		if (pNode->isLeaf)
 		{
-			SPatch&           patch{ node.patches[index] };
-			Math::UVec2 const from{ QuadsPerPatch * (index % PatchesPerSide), QuadsPerPatch * (index / PatchesPerSide) };
+			double const size{ static_cast<double>(m_spacing) * static_cast<double>(QuadsPerTile << pNode->tile.level) };
 
-			patch        = SPatch{};
-			patch.lowest = Highest;
-
-			for (uint32_t z{ from.y }; z < from.y + QuadsPerPatch; ++z)
-			{
-				for (uint32_t x{ from.x }; x < from.x + QuadsPerPatch; ++x)
-				{
-					if (IsHole(node.tile, x, z))
-					{
-						patch.hasHoles = true;
-					}
-					else
-					{
-						auto const [low, high]{ std::minmax({ GetSample(node.tile, x, z), GetSample(node.tile, x + 1u, z), GetSample(node.tile, x, z + 1u),
-							                                  GetSample(node.tile, x + 1u, z + 1u) }) };
-
-						patch.isEmpty = false;
-						patch.lowest  = Math::Min(patch.lowest, low);
-						patch.highest = Math::Max(patch.highest, high);
-					}
-				}
-			}
-
-			node.lowest  = Math::Min(node.lowest, patch.lowest);
-			node.highest = Math::Max(node.highest, patch.highest);
+			least = glm::min(least, Math::DVec2{ pNode->tile.place } * size);
+			most  = glm::max(most, Math::DVec2{ pNode->tile.place + 1 } * size);
 		}
 
-		// Of every second sample alone it would miss the peaks between them.
-		for (uint32_t const child : node.children)
-		{
-			if (child != InvalidIndex)
-			{
-				node.lowest  = Math::Min(node.lowest, m_nodes[child].lowest);
-				node.highest = Math::Max(node.highest, m_nodes[child].highest);
-			}
-		}
-
-		if (node.isLeaf)
-		{
-			double const size{ static_cast<double>(m_spacing) * static_cast<double>(QuadsPerTile << node.tile.level) };
-
-			least = glm::min(least, Math::DVec2{ node.tile.place } * size);
-			most  = glm::max(most, Math::DVec2{ node.tile.place + 1 } * size);
-		}
-
-		lowest  = Math::Min(lowest, node.lowest);
-		highest = Math::Max(highest, node.highest);
+		lowest  = Math::Min(lowest, pNode->lowest);
+		highest = Math::Max(highest, pNode->highest);
 	}
 
 	// A terrain of holes alone has no height, and a box all the same.
@@ -718,53 +733,48 @@ void CHeightField::FindBounds()
 //////////////////////////////////////////////////////////////////////////
 // Level by level, so a bound and not the error itself: that of a node's child, and how far the child lies from the node at most. The finer
 // triangles cut the coarser ones along their edges, so the two are furthest apart at a finer sample.
-void CHeightField::FindErrors()
+void CHeightField::FindError(SNode& node) const
 {
-	for (SNode& node : m_nodes)
+	node.error = 0.0f;
+
+	for (uint32_t child{ 0u }; child < node.children.size(); ++child)
 	{
-		node.error = 0.0f;
-
-		for (uint32_t child{ 0u }; child < node.children.size(); ++child)
+		if (node.children[child] != InvalidIndex)
 		{
-			if (node.children[child] != InvalidIndex)
+			SNode const&      finer{ *m_nodes[node.children[child]] };
+			bool const        hasHoles{ !finer.tile.holes.empty() };
+			Math::UVec2 const first{ HalfTile * (child & 1u), HalfTile * (child >> 1u) };
+			int32_t           furthest{ 0 };  // twice, in steps of the heights
+
+			for (uint32_t i{ 0u }; i < SamplesPerTile; ++i)
 			{
-				SNode const&      finer{ m_nodes[node.children[child]] };
-				bool const        hasHoles{ !finer.tile.holes.empty() };
-				Math::UVec2 const first{ HalfTile * (child & 1u), HalfTile * (child >> 1u) };
-				int32_t           furthest{ 0 };  // twice, in steps of the heights
+				Math::UVec2 const at{ i % SamplesPerSide, i / SamplesPerSide };
 
-				for (uint32_t i{ 0u }; i < SamplesPerTile; ++i)
+				if (!hasHoles || HasGroundAt(finer.tile, at.x, at.y))
 				{
-					Math::UVec2 const at{ i % SamplesPerSide, i / SamplesPerSide };
+					// Between two samples of the node: along x, along z or along the edge where a quad's triangles meet.
+					Math::UVec2 const least{ first + at / 2u };
+					Math::UVec2 const odd{ at % 2u };
+					int32_t const     surface{ GetSample(node.tile, least.x + odd.x, least.y) + GetSample(node.tile, least.x, least.y + odd.y) };
 
-					if (!hasHoles || HasGroundAt(finer.tile, at.x, at.y))
-					{
-						// Between two samples of the node: along x, along z or along the edge where a quad's triangles meet.
-						Math::UVec2 const least{ first + at / 2u };
-						Math::UVec2 const odd{ at % 2u };
-						int32_t const     surface{ GetSample(node.tile, least.x + odd.x, least.y) + GetSample(node.tile, least.x, least.y + odd.y) };
-
-						furthest = Math::Max(furthest, Math::Abs(surface - 2 * static_cast<int32_t>(finer.tile.heights[i])));
-					}
+					furthest = Math::Max(furthest, Math::Abs(surface - 2 * static_cast<int32_t>(finer.tile.heights[i])));
 				}
-
-				node.error = Math::Max(node.error, finer.error + 0.5f * static_cast<float>(furthest) * m_heightStep);
 			}
+
+			node.error = Math::Max(node.error, finer.error + 0.5f * static_cast<float>(furthest) * m_heightStep);
 		}
 	}
 }
 
 //////////////////////////////////////////////////////////////////////////
-void CHeightField::FindNormals(uint32_t const index)
+void CHeightField::FindNormals(SNode& node) const
 {
-	SNode& node{ m_nodes[index] };
-
 	std::array<STile const*, NumSides> beside{};
 
 	for (uint32_t side{ 0u }; side < NumSides; ++side)
 	{
 		uint32_t const other{ FindNode(node.tile.level, node.tile.place + Beyond[side]) };
-		beside[side] = (other != InvalidIndex) ? &m_nodes[other].tile : nullptr;
+		beside[side] = (other != InvalidIndex) ? &m_nodes[other]->tile : nullptr;
 	}
 
 	// The tile's samples and one more each way, its neighbours'. Not a number where there is no ground, and no slope is taken from there.
@@ -835,10 +845,10 @@ uint32_t CHeightField::FindNode(uint32_t const level, Math::IVec2 const& place) 
 	TGE_ASSERT(level < m_numLevels, "a terrain is asked for a node of a level it has not");
 
 	std::span const nodes{ std::span{ m_nodes }.subspan(m_levelStarts[level], m_levelStarts[level + 1u] - m_levelStarts[level]) };
-	auto const      placeOf = [](SNode const& node) { return std::pair{ node.tile.place.y, node.tile.place.x }; };
+	auto const      placeOf = [](std::shared_ptr<SNode> const& pNode) { return std::pair{ pNode->tile.place.y, pNode->tile.place.x }; };
 	auto const      found{ std::ranges::lower_bound(nodes, std::pair{ place.y, place.x }, {}, placeOf) };
 
-	return (found != nodes.end() && found->tile.place == place) ? m_levelStarts[level] + static_cast<uint32_t>(found - nodes.begin()) : InvalidIndex;
+	return (found != nodes.end() && (*found)->tile.place == place) ? m_levelStarts[level] + static_cast<uint32_t>(found - nodes.begin()) : InvalidIndex;
 }
 
 //////////////////////////////////////////////////////////////////////////
@@ -862,7 +872,7 @@ std::optional<float> CHeightField::GetHeight(Math::Vec2 const& place) const
 				break;
 			}
 
-			SNode const& node{ m_nodes[index] };
+			SNode const& node{ *m_nodes[index] };
 
 			if (node.isLeaf)
 			{
@@ -922,7 +932,7 @@ void CHeightField::WalkInOrder(std::span<uint32_t const, 4u> const nodes, SRayWa
 
 	for (uint32_t const node : nodes)
 	{
-		SSpan const span{ (node != InvalidIndex) ? GetSpanOver(walk, m_nodes[node].tile) : SSpan{ .enter = 0.0, .leave = -1.0 } };
+		SSpan const span{ (node != InvalidIndex) ? GetSpanOver(walk, m_nodes[node]->tile) : SSpan{ .enter = 0.0, .leave = -1.0 } };
 
 		if (span.enter <= span.leave)
 		{
@@ -945,7 +955,7 @@ void CHeightField::WalkInOrder(std::span<uint32_t const, 4u> const nodes, SRayWa
 //////////////////////////////////////////////////////////////////////////
 void CHeightField::Walk(SOnTheWay const& next, SRayWalk& walk) const
 {
-	SNode const& node{ m_nodes[next.node] };
+	SNode const& node{ *m_nodes[next.node] };
 	double const enter{ GetHeightAt(walk, next.enter) };
 	double const leave{ GetHeightAt(walk, next.leave) };
 

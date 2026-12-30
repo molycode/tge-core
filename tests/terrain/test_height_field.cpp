@@ -29,7 +29,7 @@ constexpr float Most{ 256.0f };
 //////////////////////////////////////////////////////////////////////////
 SNode const* FindNode(CHeightField const& field, Math::IVec2 const& place, uint32_t const level)
 {
-	std::span const nodes{ field.GetNodes() };
+	auto const nodes{ field.GetNodes() };
 	auto const      found{ std::ranges::find_if(nodes, [&](SNode const& node) { return node.tile.place == place && node.tile.level == level; }) };
 
 	return (found != nodes.end()) ? &*found : nullptr;
@@ -495,7 +495,7 @@ TEST(HeightField, ARaggedTerrainIsWholeAtEveryLevel)
 		auto const   result{ field.Initialize(MakeTerrain(GetHills, places)) };
 		ASSERT_TRUE(result.has_value()) << "Round " << round << ": " << result.error();
 
-		std::span const nodes{ field.GetNodes() };
+		auto const nodes{ field.GetNodes() };
 		double          worst{ 0.0 };
 
 		for (uint32_t index{ 0u }; index < nodes.size(); ++index)

@@ -7,7 +7,9 @@
 #include <tge/terrain/ray_hit.hpp>
 #include <cstdint>
 #include <expected>
+#include <memory>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <string>
 #include <vector>
@@ -31,8 +33,13 @@ public:
 	std::expected<void, std::string> Initialize(STerrainData&& data);
 
 	// Those of the coarsest level come last, at most four, and all the ground lies under them.
-	std::span<SNode const> GetNodes() const { return m_nodes; }
-	uint32_t               GetNumLevels() const { return m_numLevels; }
+	auto GetNodes() const
+	{
+		return std::views::transform(m_nodes, [](std::shared_ptr<SNode> const& pNode) -> SNode const& { return *pNode; });
+	}
+
+	SNode const& GetNode(uint32_t const index) const { return *m_nodes[index]; }
+	uint32_t     GetNumLevels() const { return m_numLevels; }
 
 	// The place in GetNodes of a level's node, or InvalidIndex where it has none there. The level is one of GetNumLevels.
 	uint32_t FindNode(uint32_t level, Math::IVec2 const& place) const;
@@ -55,23 +62,26 @@ private:
 	std::expected<void, std::string> AddParents();
 	std::expected<void, std::string> CheckSizes();
 	std::expected<void, std::string> CheckEdges() const;
-	void                             FillParent(SNode& node) const;
-	// Beside a coarser tile a finer one's edge runs from each sample they share to the next, or the ground had a step there.
-	void                             StraightenEdges();
 	void                             FindBounds();
-	void                             FindErrors();
-	void                             FindNormals(uint32_t index);
+
+	// Of a node, by those that are made: its children, those beside it and the coarser one beyond an edge.
+	void FillParent(SNode& node) const;
+	void FindNormals(SNode& node) const;
+	// Beside a coarser tile a finer one's edge runs from each sample they share to the next, or the ground had a step there.
+	void StraightenEdges(SNode& node) const;
+	void FindHeights(SNode& node) const;
+	void FindError(SNode& node) const;
 
 	void     WalkInOrder(std::span<uint32_t const, 4u> nodes, SRayWalk& walk) const;
 	void     Walk(SOnTheWay const& next, SRayWalk& walk) const;
 	void     WalkQuads(SNode const& node, SRayWalk& walk) const;
 
-	std::vector<SNode>    m_nodes;       // by level, the finest first, and each level's by its place
-	std::vector<uint32_t> m_levelStarts; // one a level, and the number of nodes
-	uint32_t              m_numLevels{ 0u };
-	float                 m_spacing{ 1.0f };
-	float                 m_heightOffset{ 0.0f };
-	float                 m_heightStep{ 0.0f };
-	Math::CAABB           m_bounds{};
+	std::vector<std::shared_ptr<SNode>> m_nodes;       // by level, the finest first, and each level's by its place
+	std::vector<uint32_t>               m_levelStarts; // one a level, and the number of nodes
+	uint32_t                            m_numLevels{ 0u };
+	float                               m_spacing{ 1.0f };
+	float                               m_heightOffset{ 0.0f };
+	float                               m_heightStep{ 0.0f };
+	Math::CAABB                         m_bounds{};
 };
 } // namespace Tge::Terrain
