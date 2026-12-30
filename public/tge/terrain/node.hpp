@@ -1,0 +1,27 @@
+#pragma once
+
+#include <tge/index.hpp>
+#include <tge/terrain/grid.hpp>
+#include <tge/terrain/packed_normal.hpp>
+#include <tge/terrain/patch.hpp>
+#include <tge/terrain/tile.hpp>
+#include <array>
+#include <cstdint>
+#include <vector>
+
+namespace Tge::Terrain
+{
+// A tile of the terrain's file, or one made of every second sample of the four beneath it.
+struct SNode final
+{
+	STile                              tile;      // where one beneath it is missing, so are its quads
+	std::vector<SPackedNormal>         normals;   // SamplesPerTile
+	std::array<SPatch, PatchesPerTile> patches{}; // a row along x after the other
+	std::array<uint32_t, 4>            children{ InvalidIndex, InvalidIndex, InvalidIndex, InvalidIndex };  // a row along x after the other
+	uint32_t                           parent{ InvalidIndex };
+	uint16_t                           lowest{ 0u };        // of the finest ground in it
+	uint16_t                           highest{ 0u };
+	uint32_t                           coarserSides{ 0u };  // a bit an ESide beyond which the ground is twice as coarse
+	bool                               isLeaf{ false };
+};
+} // namespace Tge::Terrain

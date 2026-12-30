@@ -43,6 +43,7 @@ Use individual targets instead of `TgeCore` if you only need specific modules:
 | `TgeCore` | Convenience target linking all of the above |
 | `TgeProcess` | Child processes for Linux and Windows: start them, see them end; outside `TgeCore`, linked by name |
 | `TgeWater` | A sea's waves under a wind, and how high they stand at a place; outside `TgeCore`, linked by name |
+| `TgeTerrain` | A terrain's ground: its tiles, their coarser levels, its height at a place and where a ray meets it; outside `TgeCore`, linked by name |
 
 ### Build Options
 

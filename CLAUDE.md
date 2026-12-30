@@ -7,7 +7,7 @@
 
 Design documents in `docs/`: `modular-architecture.md` (the pool's charter), `run-contexts.md`, `web-platform.md`
 (the web as a platform: what lives in Core and what in each module), `water.md` (a sea's waves: the formulas as
-implemented and where their sources misprint them), `wind.md` (how the wind blows at a place, and where its numbers come from) and `known-limitations.md` (what is open).
+implemented and where their sources misprint them), `terrain.md` (a terrain's tiles, levels and what a file must keep to), `wind.md` (how the wind blows at a place, and where its numbers come from) and `known-limitations.md` (what is open).
 
 ### Namespace Structure
 All types live under `Tge::` with feature-based sub-namespaces:
@@ -29,6 +29,7 @@ All types live under `Tge::` with feature-based sub-namespaces:
 - `Tge::Particles::` - Particle-emitter vocabulary (SEmitter)
 - `Tge::Wind::` - The world's wind, one for everything that moves in it: what it is, and how it blows at a place and a time (SWind, CWindClock, SWindMoment, GetVelocity)
 - `Tge::Water::` - A sea's waves: what they are made of, their spectrum as a renderer transforms it, and their height at a place without one (SWaves, BuildBand, CWaveField)
+- `Tge::Terrain::` - A terrain's ground: its tiles as a file has them, the coarser levels made of them, its height at a place and where a ray meets it (STerrainData, CHeightField)
 - `Tge::Exposure::` - Exposure-curve vocabulary (CExposureCurve)
 - `Tge::Surface::` - Native-window vocabulary (SNativeWindow, EWindowSystem)
 - `Tge::UiDraw::` - UI draw-list vocabulary (SUiVertex, SUiDrawCommand, SUiDrawList, SUiDrawData, UiTextureHandle)
@@ -71,12 +72,13 @@ All public headers use `<tge/...>` prefix:
 | TgeParticles | INTERFACE | TgeBase | Particle-emitter vocabulary shared by producers (loaders, scenes) and consumers (renderers) |
 | TgeWind | STATIC | TgeMath | The world's wind and its gusts at a place and a time (`docs/wind.md`), shared by scenes, renderers and whatever else moves in it |
 | TgeWater | STATIC | TgeMath, TgeWind | A sea's waves and their height at a place (`docs/water.md`); outside TgeCore, linked by name |
+| TgeTerrain | STATIC | TgeMath | A terrain's ground, its coarser levels and its height at a place (`docs/terrain.md`); outside TgeCore, linked by name |
 | TgeExposure | INTERFACE | TgeMath | Exposure-curve vocabulary shared by a renderer and whatever serializes it |
 | TgeSurface | INTERFACE | TgeBase | Native-window vocabulary shared by a window library and whatever presents to its windows |
 | TgeUiDraw | INTERFACE | TgeMath | UI draw-list vocabulary a UI produces and a renderer draws |
 | TgeModel | INTERFACE | TgeMath, TgeGeometry, TgeLight, TgeProbe, TgeParticles, TgeMaterial | Model vocabulary an asset loader produces and a renderer, scene and animation system consume |
 | TgeTesting | INTERFACE | TgeBase, TgeLogging, GTest::gtest | Test harness (`CExpectedLogErrors`, `CExpectedLog`); behind `TGE_CORE_TESTING`, own export set |
-| TgeCore | INTERFACE | the vocabulary and infrastructure above | Convenience all-in-one; not Lifecycle, the Events or Assets halves, Process, Water or Testing |
+| TgeCore | INTERFACE | the vocabulary and infrastructure above | Convenience all-in-one; not Lifecycle, the Events or Assets halves, Process, Water, Terrain or Testing |
 
 `TgeGeometry`, `TgeMaterial`, `TgeEntity`, `TgeLight`, `TgeProbe`, `TgeParticles`, `TgeExposure`, `TgeSurface`, `TgeUiDraw` and `TgeModel` are engine-domain vocabulary rather than general
 infrastructure. They live here because their producers and consumers embed these types **by value**, so they
@@ -85,6 +87,7 @@ link the specific libs (`TgeBase`, `TgeLogging`, …) rather than the `TgeCore` 
 
 `TgeWater` is no vocabulary but lives here for the same reason: a renderer transforms its table on the GPU and a server
 asks it for heights, and the two must be one sea. It stays out of the umbrella, since only a world with a sea has a use for it.
+`TgeTerrain` likewise: a renderer draws the very samples that an editor's pick, a plant's foot and a game's physics ask for.
 
 `TgeTesting` is off by default and outside `TgeCore` for the same reason `TgeLifecycle` is: only a test binary
 links a test harness. It names no module — a suite declares its own log-channel constants beside its tests.

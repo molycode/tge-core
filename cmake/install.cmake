@@ -39,6 +39,7 @@ set(tgeCoreTargets
 	TgeParticles
 	TgeWind
 	TgeWater
+	TgeTerrain
 	TgeExposure
 	TgeSurface
 	TgeUiDraw
@@ -70,6 +71,7 @@ install(TARGETS
 		TgeParticles
 		TgeWind
 		TgeWater
+		TgeTerrain
 		TgeExposure
 		TgeSurface
 		TgeUiDraw

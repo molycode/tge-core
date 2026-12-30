@@ -1,0 +1,19 @@
+# A binary of its own, as Tge::Terrain stays outside Tge::Core.
+add_executable(TgeCoreTerrainTests
+	main.cpp
+	ground.cpp
+	test_height_field.cpp
+	test_raycast.cpp
+)
+
+target_link_libraries(TgeCoreTerrainTests
+	PRIVATE
+		GTest::gtest
+		Tge::Terrain
+)
+
+add_test(NAME TgeCoreTerrainTests COMMAND TgeCoreTerrainTests)
+
+set_target_properties(TgeCoreTerrainTests PROPERTIES
+	RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/tests
+)

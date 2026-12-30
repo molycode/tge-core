@@ -9,7 +9,14 @@
 #include <string>
 #include <string_view>
 
-namespace Tge::Assets
+namespace Tge
+{
+namespace Terrain
+{
+class CHeightField;
+} // namespace Terrain
+
+namespace Assets
 {
 // Callable from any thread: a scene loads models from its spawn jobs.
 class IAssetProvider : public SNoCopyNoMove
@@ -33,6 +40,12 @@ public:
 	// Decoded on the calling thread and not cached: an image is read once by whoever uploads it.
 	virtual std::expected<SImage, EImageError> LoadImage(std::string_view filePath) = 0;
 
+	// Read and worked out on the calling thread, and not cached: a scene has one. Why not, where the file holds no ground.
+	virtual std::expected<std::shared_ptr<Terrain::CHeightField const>, std::string> LoadTerrain(std::string_view filePath)
+	{
+		return std::unexpected{ "this provider reads no terrain" };
+	}
+
 protected:
 
 	~IAssetProvider() = default;
@@ -40,4 +53,5 @@ protected:
 
 // Null outside the provider's lifetime: a module that calls it declares gModuleId Required.
 extern IAssetProvider* gAssetProvider;
-} // namespace Tge::Assets
+} // namespace Assets
+} // namespace Tge

@@ -709,6 +709,21 @@ target_include_directories(TgeWater
 )
 
 # ============================================================================
+# TgeTerrain (STATIC - a terrain's ground: its tiles, their coarser levels, and how high it is at a place)
+# ============================================================================
+file(GLOB TgeTerrain_FILES CONFIGURE_DEPENDS
+	private/terrain/*.cpp
+	public/tge/terrain/*.hpp
+)
+
+add_library(TgeTerrain STATIC ${TgeTerrain_FILES})
+add_library(Tge::Terrain ALIAS TgeTerrain)
+
+target_link_libraries(TgeTerrain
+	PUBLIC Tge::Math
+)
+
+# ============================================================================
 # TgeExposure (INTERFACE - header-only exposure vocabulary)
 # ============================================================================
 file(GLOB TgeExposure_HEADERS CONFIGURE_DEPENDS
@@ -816,6 +831,7 @@ endif()
 # runs no frame loop would acquire a queue nothing empties. Both are named explicitly by whoever wants them.
 # TgeProcess too: it is built on Linux and Windows only, which the umbrella cannot assume.
 # TgeWater too: only a world with a sea has a use for it.
+# TgeTerrain likewise.
 
 # ============================================================================
 # TgeTesting (INTERFACE - the harness every module's tests sit on)

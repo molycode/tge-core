@@ -1,0 +1,15 @@
+#pragma once
+
+#include <cstdint>
+
+namespace Tge::Terrain
+{
+// What a node has of QuadsPerPatch quads a side.
+struct SPatch final
+{
+	uint16_t lowest{ 0u };    // of the corners of the quads that are there
+	uint16_t highest{ 0u };
+	bool     hasHoles{ false };
+	bool     isEmpty{ true };
+};
+} // namespace Tge::Terrain

@@ -13,6 +13,7 @@ endif()
 
 add_subdirectory(unit)
 add_subdirectory(water)
+add_subdirectory(terrain)
 add_subdirectory(zero_workers)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Emscripten")

@@ -220,6 +220,7 @@ for artifact in lib/cmake/TgeCore/TgeCoreConfig.cmake \
                 lib/libTgeProcess.a \
                 lib/libTgeWind.a \
                 lib/libTgeWater.a \
+                lib/libTgeTerrain.a \
                 lib/libTgeCommand.a \
                 lib/libTgeInit.a \
                 lib/libTgeModule.a \
@@ -250,6 +251,7 @@ for artifact in lib/cmake/TgeCore/TgeCoreConfig.cmake \
                 include/tge/particles/emitter.hpp \
                 include/tge/wind/wind.hpp \
                 include/tge/water/wave_field.hpp \
+                include/tge/terrain/height_field.hpp \
                 include/tge/exposure/exposure_curve.hpp \
                 include/tge/surface/native_window.hpp \
                 include/tge/ui_draw/draw_data.hpp \
@@ -286,7 +288,7 @@ step "3. Every one of the module's suites runs against the out-of-tree build"
 # Each by name. A module added EXCLUDE_FROM_ALL has its test binaries excluded too, and a suite that
 # configures, builds nothing and reports nothing is indistinguishable from a passing gate -- so the loop
 # names what it expects to find rather than running whatever happens to be there.
-for suite in TgeCoreUnitTests TgeCoreThreadingTests TgeCoreZeroWorkerTests TgeCoreIOTests TgeCoreProcessTests
+for suite in TgeCoreUnitTests TgeCoreThreadingTests TgeCoreZeroWorkerTests TgeCoreIOTests TgeCoreProcessTests TgeCoreTerrainTests
 do
 	binary="${MODULE_BUILD}/tests/${suite}"
 
