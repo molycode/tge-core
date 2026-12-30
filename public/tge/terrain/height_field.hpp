@@ -34,6 +34,9 @@ public:
 	std::span<SNode const> GetNodes() const { return m_nodes; }
 	uint32_t               GetNumLevels() const { return m_numLevels; }
 
+	// The place in GetNodes of a level's node, or InvalidIndex where it has none there. The level is one of GetNumLevels.
+	uint32_t FindNode(uint32_t level, Math::IVec2 const& place) const;
+
 	float         GetSpacing() const { return m_spacing; }
 	float         GetHeightOffset() const { return m_heightOffset; }
 	float         GetHeightStep() const { return m_heightStep; }
@@ -56,9 +59,9 @@ private:
 	// Beside a coarser tile a finer one's edge runs from each sample they share to the next, or the ground had a step there.
 	void                             StraightenEdges();
 	void                             FindBounds();
+	void                             FindErrors();
 	void                             FindNormals(uint32_t index);
 
-	uint32_t FindNode(uint32_t level, Math::IVec2 const& place) const;
 	void     WalkInOrder(std::span<uint32_t const, 4u> nodes, SRayWalk& walk) const;
 	void     Walk(SOnTheWay const& next, SRayWalk& walk) const;
 	void     WalkQuads(SNode const& node, SRayWalk& walk) const;

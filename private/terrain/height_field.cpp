@@ -308,6 +308,7 @@ std::expected<void, std::string> CHeightField::Initialize(STerrainData&& data)
 
 		StraightenEdges();
 		FindBounds();
+		FindErrors();
 	}
 	else
 	{
@@ -705,6 +706,45 @@ void CHeightField::FindBounds()
 }
 
 //////////////////////////////////////////////////////////////////////////
+// Level by level, so a bound and not the error itself: that of a node's child, and how far the child lies from the node at most. The finer
+// triangles cut the coarser ones along their edges, so the two are furthest apart at a finer sample.
+void CHeightField::FindErrors()
+{
+	for (SNode& node : m_nodes)
+	{
+		node.error = 0.0f;
+
+		for (uint32_t child{ 0u }; child < node.children.size(); ++child)
+		{
+			if (node.children[child] != InvalidIndex)
+			{
+				SNode const&      finer{ m_nodes[node.children[child]] };
+				bool const        hasHoles{ !finer.tile.holes.empty() };
+				Math::UVec2 const first{ HalfTile * (child & 1u), HalfTile * (child >> 1u) };
+				int32_t           furthest{ 0 };  // twice, in steps of the heights
+
+				for (uint32_t i{ 0u }; i < SamplesPerTile; ++i)
+				{
+					Math::UVec2 const at{ i % SamplesPerSide, i / SamplesPerSide };
+
+					if (!hasHoles || HasGroundAt(finer.tile, at.x, at.y))
+					{
+						// Between two samples of the node: along x, along z or along the edge where a quad's triangles meet.
+						Math::UVec2 const least{ first + at / 2u };
+						Math::UVec2 const odd{ at % 2u };
+						int32_t const     surface{ GetSample(node.tile, least.x + odd.x, least.y) + GetSample(node.tile, least.x, least.y + odd.y) };
+
+						furthest = Math::Max(furthest, Math::Abs(surface - 2 * static_cast<int32_t>(finer.tile.heights[i])));
+					}
+				}
+
+				node.error = Math::Max(node.error, finer.error + 0.5f * static_cast<float>(furthest) * m_heightStep);
+			}
+		}
+	}
+}
+
+//////////////////////////////////////////////////////////////////////////
 void CHeightField::FindNormals(uint32_t const index)
 {
 	SNode& node{ m_nodes[index] };
@@ -779,6 +819,8 @@ void CHeightField::FindNormals(uint32_t const index)
 //////////////////////////////////////////////////////////////////////////
 uint32_t CHeightField::FindNode(uint32_t const level, Math::IVec2 const& place) const
 {
+	TGE_ASSERT(level < m_numLevels, "a terrain is asked for a node of a level it has not");
+
 	std::span const nodes{ std::span{ m_nodes }.subspan(m_levelStarts[level], m_levelStarts[level + 1u] - m_levelStarts[level]) };
 	auto const      placeOf = [](SNode const& node) { return std::pair{ node.tile.place.y, node.tile.place.x }; };
 	auto const      found{ std::ranges::lower_bound(nodes, std::pair{ place.y, place.x }, {}, placeOf) };

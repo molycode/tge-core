@@ -244,6 +244,60 @@ TEST(HeightField, APatchKnowsItsLowestAndHighestSample)
 	}
 }
 
+// Against the finest ground at each of its samples: hills with a few peaks that only the finest have, and waves across the edge where a quad's
+// triangles meet.
+// Negative controls: the child's own error left out; half of what the two are apart; the quad's other diagonal.
+//////////////////////////////////////////////////////////////////////////
+TEST(HeightField, ANodeLiesNoFurtherFromTheFinestGroundThanItSays)
+{
+	TGround const withPeaks = [](double const x, double const z)
+	{
+		return GetHills(x, z) + ((std::fmod(x - 3.5, 37.0) == 0.0 && std::fmod(z - 11.5, 41.0) == 0.0) ? 9.0 : 0.0);
+	};
+	TGround const waves = [](double const x, double const z) { return 2.0 * std::sin(0.4 * (x - z)); };
+
+	for (TGround const& ground : { withPeaks, waves })
+	{
+		CHeightField field;
+		ASSERT_TRUE(field.Initialize(MakeTerrain(ground, GetTwoSizes())).has_value());
+
+		uint32_t numCoarser{ 0u };
+
+		for (SNode const& node : field.GetNodes())
+		{
+			Math::Vec2 const least{ Math::Vec2{ node.tile.place } * (Spacing * static_cast<float>(QuadsPerTile << node.tile.level)) };
+			uint32_t const   samplesPerQuad{ 1u << node.tile.level };
+			uint32_t const   samplesPerSide{ QuadsPerTile * samplesPerQuad };
+			float            furthest{ 0.0f };
+
+			for (uint32_t i{ 0u }; i < samplesPerSide * samplesPerSide; ++i)
+			{
+				Math::UVec2 const          sample{ i % samplesPerSide, i / samplesPerSide };
+				Math::UVec2 const          corner{ sample / samplesPerQuad };
+				Math::Vec2 const           within{ Math::Vec2{ sample % samplesPerQuad } / static_cast<float>(samplesPerQuad) };
+				std::optional<float> const finest{ field.GetHeight(least + Math::Vec2{ sample } * Spacing) };
+
+				auto const heightAt = [&](uint32_t const x, uint32_t const z) { return field.GetHeightOf(node.tile.heights[(corner.y + z) * SamplesPerSide + corner.x + x]); };
+
+				if (finest.has_value())
+				{
+					bool const  isFurther{ within.x + within.y > 1.0f };
+					float const at{ isFurther ? heightAt(1u, 1u) : heightAt(0u, 0u) };
+					float const alongX{ isFurther ? (1.0f - within.x) * (heightAt(0u, 1u) - at) : within.x * (heightAt(1u, 0u) - at) };
+					float const alongZ{ isFurther ? (1.0f - within.y) * (heightAt(1u, 0u) - at) : within.y * (heightAt(0u, 1u) - at) };
+					furthest = std::max(furthest, std::abs(at + alongX + alongZ - *finest));
+				}
+			}
+
+			EXPECT_LE(furthest, node.error + 1e-4f) << "of level " << node.tile.level;
+			EXPECT_LE(node.error, 2.0f * furthest + 1e-4f) << "of level " << node.tile.level;
+			numCoarser += node.isLeaf ? 0u : 1u;
+		}
+
+		EXPECT_GE(numCoarser, 3u);
+	}
+}
+
 //////////////////////////////////////////////////////////////////////////
 TEST(HeightField, HasNoHeightInAHole)
 {

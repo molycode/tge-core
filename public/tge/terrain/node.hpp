@@ -21,6 +21,7 @@ struct SNode final
 	uint32_t                           parent{ InvalidIndex };
 	uint16_t                           lowest{ 0u };        // of the finest ground in it
 	uint16_t                           highest{ 0u };
+	float                              error{ 0.0f };       // m, that its ground is at most above or below the finest in it, holes aside
 	uint32_t                           coarserSides{ 0u };  // a bit an ESide beyond which the ground is twice as coarse
 	bool                               isLeaf{ false };
 };

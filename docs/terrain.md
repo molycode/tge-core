@@ -33,6 +33,8 @@ height never disagree by more than a coarser level's error.
   a step is 2 % of the light under a sun 20 degrees up, and beside 16 bits it did not show on the island's sand under one 10 degrees up, with its normal map or without.
 - **A coarser quad is a hole where half of it is, or where one of its corners has no ground.** Where a level has no tile, its quads are holes. So
   every corner that is drawn is a height of the file, and under a hole the ground goes on as high as its rim, for the corners there that melt to a place under it.
+- **How far a coarser node lies from the finest ground in it, at most** (`SNode::error`): what its child lies off, and how far the child lies from it, added up. A
+  bound and never a mean: a shadow drawn from a coarser level by a mean had dark marks wherever single vertices strayed further. Where one of the two has a hole it says nothing.
 - A quad's triangles meet from its most x to its most z, as the renderer's grid has them.
 
 ## Rays
