@@ -1311,11 +1311,18 @@ void CHeightField::WalkInOrder(std::span<uint32_t const, 4u> const nodes, SRayWa
 
 		if (span.enter <= span.leave)
 		{
-			inOrder[numReached++] = SOnTheWay{ .enter = span.enter, .leave = span.leave, .node = node };
+			// Put in its place as it comes: of so few std::ranges::sort has GCC 16 warn of its own loop for many, at -O3.
+			SOnTheWay const next{ .enter = span.enter, .leave = span.leave, .node = node };
+			uint32_t        at{ numReached++ };
+
+			for (; at > 0u && next < inOrder[at - 1u]; --at)
+			{
+				inOrder[at] = inOrder[at - 1u];
+			}
+
+			inOrder[at] = next;
 		}
 	}
-
-	std::ranges::sort(std::span{ inOrder }.first(numReached));
 
 	for (SOnTheWay const& next : std::span{ inOrder }.first(numReached))
 	{
