@@ -48,7 +48,7 @@ A field never changes once it is made. `Edit` makes another of it with some of i
 - **What has changed is a comparison of pointers**, for whoever draws it, and **an undo step is the field from before**: it keeps the replaced nodes and no more. Another thread may go on reading the old one.
 - Samples that tiles share have to agree, as at load: whoever changes one at an edge hands in every tile that has it. The tiles stay the ones they are, of the same places and sizes.
 - `GetTile` gives a tile as it was before its edge beside a coarser one was straightened, and `GetData` all of them, for a file.
-- A change within one tile takes 1 ms on the island (292 nodes) and on Caldera (457), clang -O3; made anew they take 37 and 59.
+- A change within one tile takes 0.5 ms on the island (292 nodes) and 0.9 on Caldera (457), clang -O3; made anew they take 22 and 50.
 
 ## Kinds of ground
 

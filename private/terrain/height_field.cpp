@@ -142,7 +142,6 @@ bool DoTouch(STile const& one, STile const& other)
 	return doAlong(one.place.x, other.place.x) && doAlong(one.place.y, other.place.y);
 }
 
-// Asks for each sample without ground to be given what the nearest one with some has: carry(from, to).
 //////////////////////////////////////////////////////////////////////////
 // Of a tile's quads whether each is missing.
 std::vector<uint8_t> FindMissing(STile const& tile)
@@ -188,6 +187,7 @@ std::vector<uint8_t> FindGround(STile const& tile)
 }
 
 //////////////////////////////////////////////////////////////////////////
+// Asks for each sample without ground to be given what the nearest one with some has: carry(from, to).
 void SpreadOverHoles(STile const& tile, auto const& carry)
 {
 	std::vector<uint32_t> reached;
@@ -375,6 +375,62 @@ SSpan GetSpanOver(SRayWalk const& walk, STile const& tile)
 	Math::DVec2 const least{ Math::DVec2{ tile.place } * size };
 
 	return Clip(Clip(walk.span, walk.origin.x, walk.direction.x, least.x, least.x + size), walk.origin.z, walk.direction.z, least.y, least.y + size);
+}
+
+// Of a patch's rows of samples, whose least and most the compiler finds several of at once.
+//////////////////////////////////////////////////////////////////////////
+SPatch FindPatch(STile const& tile, uint32_t const column, uint32_t const row)
+{
+	static_assert(QuadsPerPatch == 32u);
+
+	auto const holesInRow = [&](uint32_t const z) { return tile.holes.empty() ? 0u : tile.holes[(row * QuadsPerPatch + z) * HoleWordsPerRow + column]; };
+
+	SPatch   patch{};
+	uint32_t anyHole{ 0u };
+	uint32_t everyHole{ ~0u };
+
+	for (uint32_t z{ 0u }; z < QuadsPerPatch; ++z)
+	{
+		anyHole   |= holesInRow(z);
+		everyHole &= holesInRow(z);
+	}
+
+	uint32_t lowest{ NoGround };
+	uint32_t highest{ 0u };
+
+	for (uint32_t z{ 0u }; z <= QuadsPerPatch; ++z)
+	{
+		uint16_t const* const pSamples{ tile.heights.data() + size_t{ row * QuadsPerPatch + z } * SamplesPerSide + column * QuadsPerPatch };
+
+		if (anyHole == 0u)
+		{
+			for (uint32_t x{ 0u }; x <= QuadsPerPatch; ++x)
+			{
+				lowest  = Math::Min(lowest, uint32_t{ pSamples[x] });
+				highest = Math::Max(highest, uint32_t{ pSamples[x] });
+			}
+		}
+		else
+		{
+			// Whether a quad with ground has the sample at its least x, and at its most.
+			uint32_t const withGround{ ((z < QuadsPerPatch) ? ~holesInRow(z) : 0u) | ((z > 0u) ? ~holesInRow(z - 1u) : 0u) };
+
+			for (uint32_t x{ 0u }; x <= QuadsPerPatch; ++x)
+			{
+				bool const isOfGround{ (((uint64_t{ withGround } | (uint64_t{ withGround } << 1u)) >> x) & 1u) != 0u };
+
+				lowest  = isOfGround ? Math::Min(lowest, uint32_t{ pSamples[x] }) : lowest;
+				highest = isOfGround ? Math::Max(highest, uint32_t{ pSamples[x] }) : highest;
+			}
+		}
+	}
+
+	patch.lowest   = static_cast<uint16_t>(lowest);
+	patch.highest  = static_cast<uint16_t>(highest);
+	patch.hasHoles = anyHole != 0u;
+	patch.isEmpty  = everyHole == ~0u;
+
+	return patch;
 }
 } // namespace
 
@@ -791,31 +847,8 @@ void CHeightField::FindHeights(SNode& node) const
 
 	for (uint32_t index{ 0u }; index < PatchesPerTile; ++index)
 	{
-		SPatch&           patch{ node.patches[index] };
-		Math::UVec2 const from{ QuadsPerPatch * (index % PatchesPerSide), QuadsPerPatch * (index / PatchesPerSide) };
-
-		patch        = SPatch{};
-		patch.lowest = NoGround;
-
-		for (uint32_t z{ from.y }; z < from.y + QuadsPerPatch; ++z)
-		{
-			for (uint32_t x{ from.x }; x < from.x + QuadsPerPatch; ++x)
-			{
-				if (IsHole(node.tile, x, z))
-				{
-					patch.hasHoles = true;
-				}
-				else
-				{
-					auto const [low, high]{ std::minmax({ GetSample(node.tile, x, z), GetSample(node.tile, x + 1u, z), GetSample(node.tile, x, z + 1u),
-						                                  GetSample(node.tile, x + 1u, z + 1u) }) };
-
-					patch.isEmpty = false;
-					patch.lowest  = Math::Min(patch.lowest, low);
-					patch.highest = Math::Max(patch.highest, high);
-				}
-			}
-		}
+		SPatch& patch{ node.patches[index] };
+		patch = FindPatch(node.tile, index % PatchesPerSide, index / PatchesPerSide);
 
 		node.lowest  = Math::Min(node.lowest, patch.lowest);
 		node.highest = Math::Max(node.highest, patch.highest);
