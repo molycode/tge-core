@@ -19,6 +19,7 @@ namespace Tge::Terrain
 struct SOnTheWay;
 struct SRayWalk;
 struct STerrainData;
+struct STile;
 
 // The ground of a terrain: its tiles and, made of them, the coarser ones over them, for whoever draws it and whoever asks how high it is.
 // Places are m from the terrain's origin. Any number of threads may ask it once it is initialized.
@@ -31,6 +32,18 @@ public:
 	// Why not, where the tiles make no ground: one over another, one beside another of less than half its size, or samples they share
 	// that differ. It is empty then.
 	std::expected<void, std::string> Initialize(STerrainData&& data);
+
+	// The ground with these tiles in the place of its own of the same places and sizes, as Initialize would make it of them all. It shares every node
+	// that stays as it is, so the time goes by the tiles, and whoever keeps the one before keeps little. Why not, where they do not fit.
+	std::expected<std::shared_ptr<CHeightField const>, std::string> Edit(std::vector<STile>&& tiles) const;
+
+	// Whether the two have a node at this place of their lists that is one and the same: after an Edit, that nothing of it has changed.
+	bool SharesNode(CHeightField const& other, uint32_t node) const { return m_nodes[node] == other.m_nodes[node]; }
+
+	// A tile as it was given, but that under its holes the ground goes on. Of a node that is a leaf.
+	STile GetTile(uint32_t node) const;
+	// All of them: a file that makes the same ground.
+	STerrainData GetData() const;
 
 	// Those of the coarsest level come last, at most four, and all the ground lies under them.
 	auto GetNodes() const
@@ -61,8 +74,13 @@ private:
 	std::expected<void, std::string> AddTiles(std::vector<STile>& tiles);
 	std::expected<void, std::string> AddParents();
 	std::expected<void, std::string> CheckSizes();
-	std::expected<void, std::string> CheckEdges() const;
+	// Of these leaves with one another.
+	std::expected<void, std::string> CheckEdges(std::span<uint32_t const> leaves) const;
 	void                             FindBounds();
+
+	// What Edit makes of a copy of the field before.
+	std::expected<void, std::string> Replace(CHeightField const& before, std::vector<STile>& tiles);
+	bool                             HasOtherSlopeBeside(CHeightField const& before, uint32_t node, std::span<uint8_t const> isOther) const;
 
 	// Of a node, by those that are made: its children, those beside it and the coarser one beyond an edge.
 	void FillParent(SNode& node) const;

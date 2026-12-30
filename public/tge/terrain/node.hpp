@@ -23,6 +23,7 @@ struct SNode final
 	uint16_t                           highest{ 0u };
 	float                              error{ 0.0f };       // m, that its ground is at most above or below the finest in it, holes aside
 	uint32_t                           coarserSides{ 0u };  // a bit an ESide beyond which the ground is twice as coarse
+	std::vector<uint16_t>              givenEdges;          // where it has such a side: its heights along each ESide before those were straightened, SamplesPerSide each
 	bool                               isLeaf{ false };
 };
 } // namespace Tge::Terrain

@@ -1,0 +1,263 @@
+#include "ground.hpp"
+
+#include <tge/terrain/grid.hpp>
+#include <tge/terrain/height_field.hpp>
+#include <tge/terrain/kinds.hpp>
+#include <tge/terrain/node.hpp>
+#include <tge/terrain/terrain_data.hpp>
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <random>
+#include <span>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace Tge::Terrain
+{
+namespace
+{
+//////////////////////////////////////////////////////////////////////////
+bool IsTheSame(SNode const& one, SNode const& other)
+{
+	auto const isSameNormal = [](SPackedNormal const& a, SPackedNormal const& b) { return a.x == b.x && a.z == b.z; };
+	auto const isSamePatch  = [](SPatch const& a, SPatch const& b)
+	{
+		return a.lowest == b.lowest && a.highest == b.highest && a.hasHoles == b.hasHoles && a.isEmpty == b.isEmpty;
+	};
+
+	return one.tile == other.tile && std::ranges::equal(one.normals, other.normals, isSameNormal) && std::ranges::equal(one.patches, other.patches, isSamePatch)
+	    && one.children == other.children && one.parent == other.parent && one.lowest == other.lowest && one.highest == other.highest && one.error == other.error
+	    && one.coarserSides == other.coarserSides && one.givenEdges == other.givenEdges && one.isLeaf == other.isLeaf;
+}
+
+//////////////////////////////////////////////////////////////////////////
+uint32_t CountDifferent(CHeightField const& one, CHeightField const& other)
+{
+	uint32_t numDifferent{ static_cast<uint32_t>(one.GetNodes().size() != other.GetNodes().size()) };
+
+	for (uint32_t i{ 0u }; numDifferent == 0u && i < one.GetNodes().size(); ++i)
+	{
+		numDifferent += IsTheSame(one.GetNode(i), other.GetNode(i)) ? 0u : 1u;
+	}
+
+	return numDifferent;
+}
+
+// A round place that is lifted, painted or cut out, over whatever tiles it reaches: in steps of the terrain from its origin.
+struct SDab final
+{
+	Math::IVec2 centre{ 0 };
+	int32_t     radius{ 0 };
+	int32_t     lift{ 0 };
+	uint32_t    kind{ 0u };
+	bool        cuts{ false };
+};
+
+//////////////////////////////////////////////////////////////////////////
+std::vector<STile> Apply(STerrainData& data, SDab const& dab)
+{
+	std::vector<STile> changed;
+
+	for (STile& tile : data.tiles)
+	{
+		int32_t const step{ 1 << tile.level };
+		bool          isChanged{ false };
+
+		auto const isWithin = [&](Math::IVec2 const& twiceAt)
+		{
+			Math::IVec2 const away{ twiceAt - 2 * dab.centre };
+
+			return away.x * away.x + away.y * away.y <= 4 * dab.radius * dab.radius;
+		};
+
+		for (uint32_t i{ 0u }; i < SamplesPerTile; ++i)
+		{
+			Math::IVec2 const sample{ static_cast<int32_t>(i % SamplesPerSide), static_cast<int32_t>(i / SamplesPerSide) };
+			Math::IVec2 const at{ (tile.place * static_cast<int32_t>(QuadsPerTile) + sample) * step };
+
+			if (isWithin(2 * at))
+			{
+				tile.heights[i] = static_cast<uint16_t>(tile.heights[i] + dab.lift);
+				isChanged       = true;
+
+				if (dab.kind != 0u)
+				{
+					tile.kinds.resize(SamplesPerTile);
+					tile.kinds[i] = PackKinds(SKinds{ .first = dab.kind, .second = dab.kind, .share = 0u });
+				}
+			}
+
+			if (dab.cuts && sample.x < static_cast<int32_t>(QuadsPerTile) && sample.y < static_cast<int32_t>(QuadsPerTile) && isWithin(2 * at + step))
+			{
+				tile.holes.resize(HoleWordsPerTile);
+				tile.holes[static_cast<size_t>(sample.y) * HoleWordsPerRow + static_cast<size_t>(sample.x) / 32u] |= 1u << (sample.x % 32);
+				isChanged = true;
+			}
+		}
+
+		if (isChanged)
+		{
+			changed.emplace_back(tile);
+		}
+	}
+
+	return changed;
+}
+
+//////////////////////////////////////////////////////////////////////////
+std::shared_ptr<CHeightField const> MakeField(STerrainData data)
+{
+	auto       field{ std::make_shared<CHeightField>() };
+	auto const result{ field->Initialize(std::move(data)) };
+	EXPECT_TRUE(result.has_value()) << result.error();
+
+	return field;
+}
+
+//////////////////////////////////////////////////////////////////////////
+std::string WhyRefused(CHeightField const& field, std::vector<STile>&& tiles)
+{
+	auto const edited{ field.Edit(std::move(tiles)) };
+
+	return edited.has_value() ? std::string{} : edited.error();
+}
+} // namespace
+
+//////////////////////////////////////////////////////////////////////////
+// Bit for bit, over tiles of two sizes and across their borders, one edit upon the other.
+// Negative control: FindNormals by the straightened heights.
+TEST(TerrainEdit, AnEditedFieldIsTheOneMadeAnewOfTheSameTiles)
+{
+	constexpr uint32_t NumEdits{ 30u };
+
+	STerrainData                        data{ MakeTerrain(GetHills, GetTwoSizes()) };
+	std::shared_ptr<CHeightField const> field{ MakeField(data) };
+	std::mt19937                        random{ 3u };
+	std::uniform_int_distribution       along{ -260, 516 };
+	std::uniform_int_distribution       radius{ 1, 70 };
+	std::uniform_int_distribution       lift{ -900, 900 };
+
+	for (uint32_t i{ 0u }; i < NumEdits; ++i)
+	{
+		SDab const dab{ .centre = Math::IVec2{ along(random), along(random) },
+			            .radius = radius(random),
+			            .lift   = lift(random),
+			            .kind   = (i % 3u == 1u) ? i % 7u : 0u,
+			            .cuts   = i % 5u == 4u };
+
+		auto edited{ field->Edit(Apply(data, dab)) };
+		ASSERT_TRUE(edited.has_value()) << "edit " << i << ": " << edited.error();
+		field = std::move(*edited);
+
+		std::shared_ptr<CHeightField const> const anew{ MakeField(data) };
+		ASSERT_EQ(CountDifferent(*field, *anew), 0u) << "edit " << i << " at " << dab.centre.x << ", " << dab.centre.y << ", " << dab.radius << " wide";
+		ASSERT_EQ(field->GetBounds().min, anew->GetBounds().min);
+		ASSERT_EQ(field->GetBounds().max, anew->GetBounds().max);
+	}
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Only the row next to the edge changes, so that the tile beyond it is not among the edited ones, and its normals along the edge do all the same.
+// Negative control: Replace without HasOtherSlopeBeside.
+TEST(TerrainEdit, ANeighboursEdgeLeansByWhatChangesBesideIt)
+{
+	STerrainData                              data{ MakeTerrain(GetHills, GetTwoSizes()) };
+	std::shared_ptr<CHeightField const> const before{ MakeField(data) };
+	std::vector<STile>                        tiles{ Apply(data, SDab{ .centre = Math::IVec2{ 126, 40 }, .radius = 1, .lift = 500 }) };
+	ASSERT_EQ(tiles.size(), 1u);
+
+	auto const after{ before->Edit(std::move(tiles)) };
+	ASSERT_TRUE(after.has_value()) << after.error();
+	EXPECT_EQ(CountDifferent(**after, *MakeField(data)), 0u);
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Where the finer tile has a hole at the edge the coarser one alone says how high it is there, and may change alone.
+// Negative control: Replace without what it straightens anew.
+TEST(TerrainEdit, BesideAHoleAFinerEdgeFollowsTheCoarserTile)
+{
+	STerrainData data{ MakeTerrain(GetHills, GetTwoSizes()) };
+	Apply(data, SDab{ .centre = Math::IVec2{ 4, 64 }, .radius = 5, .cuts = true });
+
+	auto const coarser{ std::ranges::find_if(data.tiles, [](STile const& tile) { return tile.level == 1u && tile.place == Math::IVec2{ -1, 0 }; }) };
+	ASSERT_NE(coarser, data.tiles.end());
+	ASSERT_TRUE(coarser->holes.empty());
+
+	std::shared_ptr<CHeightField const> const before{ MakeField(data) };
+	coarser->heights[32u * SamplesPerSide + QuadsPerTile] += 300u;
+
+	auto const after{ before->Edit({ *coarser }) };
+	ASSERT_TRUE(after.has_value()) << after.error();
+	EXPECT_EQ(CountDifferent(**after, *MakeField(data)), 0u);
+}
+
+//////////////////////////////////////////////////////////////////////////
+// What an undo step weighs, and what an edit costs: a dab within a tile takes that one and those over it.
+// Negative control: HasOtherSlopeBeside always true.
+TEST(TerrainEdit, ItSharesEveryNodeThatStaysAsItIs)
+{
+	STerrainData                              data{ MakeTerrain(GetHills, GetTwoSizes()) };
+	std::shared_ptr<CHeightField const> const before{ MakeField(data) };
+	auto const                                after{ before->Edit(Apply(data, SDab{ .centre = Math::IVec2{ 50, 70 }, .radius = 20, .lift = 300 })) };
+	ASSERT_TRUE(after.has_value());
+
+	for (uint32_t i{ 0u }; i < before->GetNodes().size(); ++i)
+	{
+		STile const& tile{ before->GetNode(i).tile };
+		bool const   isUnder{ (Math::IVec2{ 50, 70 } >> static_cast<int32_t>(tile.level)) / static_cast<int32_t>(QuadsPerTile) == tile.place };
+
+		EXPECT_EQ(before->SharesNode(**after, i), !isUnder) << tile.place.x << ", " << tile.place.y << " of level " << tile.level;
+	}
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Negative control: GetTile without the given edges.
+TEST(TerrainEdit, ItsDataMakesTheSameGround)
+{
+	STerrainData const                        data{ MakeTerrain(GetHills, GetTwoSizes()) };
+	std::shared_ptr<CHeightField const> const field{ MakeField(data) };
+	STerrainData                              kept{ field->GetData() };
+
+	ASSERT_EQ(kept.tiles.size(), data.tiles.size());
+
+	for (STile const& tile : data.tiles)
+	{
+		EXPECT_TRUE(std::ranges::contains(kept.tiles, tile)) << tile.place.x << ", " << tile.place.y << " of level " << tile.level;
+	}
+
+	EXPECT_EQ(CountDifferent(*field, *MakeField(std::move(kept))), 0u);
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Negative controls: Replace without its CheckEdges; and without regard to isLeaf.
+TEST(TerrainEdit, RefusesTilesThatDoNotFit)
+{
+	STerrainData const                        data{ MakeTerrain(GetHills, GetTwoSizes()) };
+	std::shared_ptr<CHeightField const> const field{ MakeField(data) };
+
+	STile lifted{ data.tiles.front() };
+	std::ranges::for_each(lifted.heights, [](uint16_t& height) { ++height; });
+	EXPECT_TRUE(WhyRefused(*field, { lifted }).contains("differ where they meet"));
+
+	STile elsewhere{ data.tiles.front() };
+	elsewhere.place.x += 100;
+	EXPECT_FALSE(WhyRefused(*field, { elsewhere }).empty());
+
+	STile coarser{ field->GetNode(field->GetNodes().size() - 1u).tile };
+	EXPECT_FALSE(WhyRefused(*field, { coarser }).empty());
+
+	STile half{ data.tiles.front() };
+	half.heights.resize(100u);
+	EXPECT_FALSE(WhyRefused(*field, { half }).empty());
+
+	EXPECT_FALSE(WhyRefused(*field, { data.tiles.front(), data.tiles.front() }).empty());
+	EXPECT_EQ(WhyRefused(*field, { data.tiles.front() }), "");
+}
+} // namespace Tge::Terrain

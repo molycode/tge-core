@@ -6,7 +6,7 @@ height never disagree by more than a coarser level's error.
 | | |
 |---|---|
 | `STerrainData`, `STile` | what a file has: a scale, and tiles of 129x129 heights of 16 bits, of any size |
-| `CHeightField` | the ground made of it: coarser levels over the tiles, normals, boxes, holes; `GetHeight` and `Raycast` |
+| `CHeightField` | the ground made of it: coarser levels over the tiles, normals, boxes, holes; `GetHeight`, `Raycast` and `Edit` |
 | `SNode` | a tile, or one made of every second sample of the four beneath it |
 | `SPatch` | 32x32 quads of a node: what a renderer culls and draws at once |
 | `SKinds`, `LimitKinds` | which kinds of ground a sample has |
@@ -37,6 +37,15 @@ height never disagree by more than a coarser level's error.
 - **How far a coarser node lies from the finest ground in it, at most** (`SNode::error`): what its child lies off, and how far the child lies from it, added up. A
   bound and never a mean: a shadow drawn from a coarser level by a mean had dark marks wherever single vertices strayed further. Where one of the two has a hole it says nothing.
 - A quad's triangles meet from its most x to its most z, as the renderer's grid has them.
+
+## An edit
+
+A field never changes once it is made. `Edit` makes another of it with some of its tiles replaced, and the two **share every node that stays as it is** (`SharesNode`).
+
+- **It is the field that `Initialize` would make of all the tiles, bit for bit**, so nothing depends on how a ground came about. The new nodes are the tiles, all those over them, a neighbour whose normals at the shared edge go by a changed sample, and a finer tile beside a coarser one that changed.
+- **What has changed is a comparison of pointers**, for whoever draws it, and **an undo step is the field from before**: it keeps the replaced nodes and no more. Another thread may go on reading the old one.
+- Samples that tiles share have to agree, as at load: whoever changes one at an edge hands in every tile that has it. The tiles stay the ones they are, of the same places and sizes.
+- `GetTile` gives a tile as it was before its edge beside a coarser one was straightened, and `GetData` all of them, for a file.
 
 ## Kinds of ground
 
