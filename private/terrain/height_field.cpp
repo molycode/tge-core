@@ -1,5 +1,7 @@
 #include <tge/terrain/height_field.hpp>
 
+#include "holes.hpp"
+
 #include <tge/assert.hpp>
 #include <tge/math/constants.hpp>
 #include <tge/math/functions.hpp>
@@ -49,12 +51,6 @@ uint16_t GetSample(STile const& tile, uint32_t const x, uint32_t const z)
 }
 
 //////////////////////////////////////////////////////////////////////////
-bool IsHole(STile const& tile, uint32_t const x, uint32_t const z)
-{
-	return !tile.holes.empty() && ((tile.holes[z * HoleWordsPerRow + x / 32u] >> (x % 32u)) & 1u) != 0u;
-}
-
-//////////////////////////////////////////////////////////////////////////
 void AddHole(STile& tile, uint32_t const x, uint32_t const z)
 {
 	tile.holes.resize(HoleWordsPerTile);
@@ -80,23 +76,6 @@ Math::UVec2 GetAlong(ESide const side, uint32_t const along, uint32_t const last
 	}
 
 	TGE_UNREACHABLE("A tile has four sides");
-}
-
-// Whether one of the tile's own quads that are there has the sample for a corner. Else its height says nothing: a tool may have left anything there.
-//////////////////////////////////////////////////////////////////////////
-bool HasGroundAt(STile const& tile, uint32_t const x, uint32_t const z)
-{
-	bool hasGround{ tile.holes.empty() };
-
-	for (uint32_t corner{ 0u }; corner < 4u && !hasGround; ++corner)
-	{
-		uint32_t const left{ corner & 1u };
-		uint32_t const back{ corner >> 1u };
-
-		hasGround = x >= left && z >= back && x - left < QuadsPerTile && z - back < QuadsPerTile && !IsHole(tile, x - left, z - back);
-	}
-
-	return hasGround;
 }
 
 // Under a hole the ground goes on as high as what is nearest: a corner of the quads at its rim melts there where the next level has no ground.
