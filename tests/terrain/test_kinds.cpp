@@ -4,6 +4,7 @@
 #include <tge/terrain/height_field.hpp>
 #include <tge/terrain/kinds.hpp>
 #include <tge/terrain/node.hpp>
+#include <tge/terrain/painted.hpp>
 
 #include <gtest/gtest.h>
 
@@ -109,6 +110,87 @@ TEST(Kinds, NoQuadKeepsMoreThanThreeAndTilesStillAgree)
 	CHeightField field;
 	auto const   ground{ field.Initialize(std::move(data)) };
 	EXPECT_TRUE(ground.has_value()) << ground.error();
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Three painted corners of a kind each, amid ground that is all of a fourth: it is the one that most of the ground is, and goes at the fourth corner all the same.
+// Negative controls: LimitKinds without MakeRoomForPaint; without its look for tiles that named none.
+TEST(Kinds, AmidPaintTheCommonestKindGivesWay)
+{
+	STerrainData data{ MakeTerrain(GetHills, GetTwoSizes()) };
+	STile&       tile{ data.tiles.front() };
+
+	uint32_t const                first{ 60u * SamplesPerSide + 60u };
+	std::array<uint32_t, 3> const painted{ first, first + 1u, first + SamplesPerSide };
+
+	tile.kinds.assign(SamplesPerTile, 0u);
+
+	for (uint32_t i{ 0u }; i < painted.size(); ++i)
+	{
+		tile.kinds[painted[i]] = PackKinds(SKinds{ .first = i + 1u, .second = i + 1u });
+		SetPainted(tile, painted[i], true);
+	}
+
+	LimitKinds(data.tiles);
+
+	for (uint32_t i{ 0u }; i < painted.size(); ++i)
+	{
+		EXPECT_EQ(UnpackKinds(data.tiles.front().kinds[painted[i]]).first, i + 1u);
+	}
+
+	EXPECT_LE(CountKinds(data.tiles.front(), 60u, 60u), MaxKindsPerQuad);
+	EXPECT_TRUE(data.tiles.back().kinds.empty());
+}
+
+//////////////////////////////////////////////////////////////////////////
+// A painted ring of three kinds by its sectors, over the border of tiles of two sizes and amid noise.
+// Negative control: MakeRoomForPaint that lets painted corners give way too.
+TEST(Kinds, WhatIsPaintedStaysAndItsNeighboursGiveWay)
+{
+	STerrainData data{ MakeTerrain(GetHills, GetTwoSizes()) };
+
+	auto const isOnRing = [](Math::IVec2 const& steps)
+	{
+		float const away{ Math::Length(Math::Vec2{ steps } - Math::Vec2{ 128.0f, 60.0f }) };
+
+		return away > 20.0f && away < 45.0f;
+	};
+
+	SetKinds(data, [&isOnRing](Math::IVec2 const& steps)
+	{
+		return isOnRing(steps) ? SKinds{ .first = 5u + ((steps.x > 128) ? 1u : 0u) + ((steps.y > 60) ? 1u : 0u), .second = 9u, .share = (steps.x + steps.y) % 3 == 0 ? 20u : 0u } : GetNoise(steps);
+	});
+
+	uint32_t numPainted{ 0u };
+
+	for (STile& tile : data.tiles)
+	{
+		for (uint32_t i{ 0u }; i < SamplesPerTile; ++i)
+		{
+			Math::IVec2 const within{ static_cast<int32_t>(i % SamplesPerSide), static_cast<int32_t>(i / SamplesPerSide) };
+			bool const        isPainted{ isOnRing((tile.place * static_cast<int32_t>(QuadsPerTile) + within) * static_cast<int32_t>(1u << tile.level)) };
+
+			SetPainted(tile, i, isPainted);
+			numPainted += isPainted ? 1u : 0u;
+		}
+	}
+
+	std::vector<STile> const before{ data.tiles };
+	LimitKinds(data.tiles);
+	EXPECT_EQ(CountQuadsOfMore(data.tiles, MaxKindsPerQuad), 0u);
+
+	uint32_t numChanged{ 0u };
+
+	for (uint32_t tile{ 0u }; tile < before.size(); ++tile)
+	{
+		for (uint32_t i{ 0u }; i < SamplesPerTile; ++i)
+		{
+			numChanged += (IsPainted(before[tile], i) && data.tiles[tile].kinds[i] != before[tile].kinds[i]) ? 1u : 0u;
+		}
+	}
+
+	EXPECT_GT(numPainted, 3'000u);
+	EXPECT_EQ(numChanged, 0u);
 }
 
 //////////////////////////////////////////////////////////////////////////

@@ -39,6 +39,7 @@ constexpr SKinds UnpackKinds(uint16_t const packed)
 }
 
 // Leaves no quad with more kinds at its corners than a pixel is blended of. What a quad has least of gives way, to what its sample has beside it or, where that is
-// nothing, to the kind of the quad that most of the ground is. A sample that tiles share stays the same in all of them, and a quad that is a hole may have more.
+// nothing, to the kind of the quad that most of the ground is. What is painted gives way only where no other kind of one or two neighbours makes room. A sample that tiles share
+// stays the same in all of them, and a quad that is a hole may have more.
 void LimitKinds(std::vector<STile>& tiles);
 } // namespace Tge::Terrain
