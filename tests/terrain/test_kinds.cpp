@@ -203,7 +203,7 @@ TEST(Kinds, ATileThatNamesNoneCountsAsKind0)
 }
 
 //////////////////////////////////////////////////////////////////////////
-// Negative control: SpreadOverHoles carrying the heights alone.
+// Negative control: FillHoles carrying the heights alone.
 TEST(Kinds, UnderAHoleTheyGoOnAsAtItsRim)
 {
 	STerrainData data{ MakeTerrain(GetRamp, GetTwoSizes()) };

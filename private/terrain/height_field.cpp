@@ -84,9 +84,9 @@ Math::UVec2 GetAlong(ESide const side, uint32_t const along, uint32_t const last
 	TGE_UNREACHABLE("A tile has four sides");
 }
 
-// Under a hole the ground goes on as high as what is nearest, and of its kinds: a corner of the quads at its rim melts there where the next level has no ground.
+// Asks for each sample without ground to be given what the nearest one with some has: carry(from, to).
 //////////////////////////////////////////////////////////////////////////
-void SpreadOverHoles(STile& tile)
+void SpreadOverHoles(STile const& tile, auto const& carry)
 {
 	std::vector<uint32_t> reached;
 	std::vector<uint8_t>  isReached(SamplesPerTile);
@@ -110,14 +110,8 @@ void SpreadOverHoles(STile& tile)
 		{
 			if (isInside && isReached[to] == 0u)
 			{
-				tile.heights[to] = tile.heights[from];
-
-				if (!tile.kinds.empty())
-				{
-					tile.kinds[to] = tile.kinds[from];
-				}
-
-				isReached[to]    = 1u;
+				carry(from, to);
+				isReached[to] = 1u;
 				reached.emplace_back(to);
 			}
 		};
@@ -127,6 +121,21 @@ void SpreadOverHoles(STile& tile)
 		goTo(z > 0u, from - SamplesPerSide);
 		goTo(z < QuadsPerTile, from + SamplesPerSide);
 	}
+}
+
+// Under a hole the ground goes on as high as what is nearest, and of its kinds: a corner of the quads at its rim melts there where the next level has no ground.
+//////////////////////////////////////////////////////////////////////////
+void FillHoles(STile& tile)
+{
+	SpreadOverHoles(tile, [&tile](uint32_t const from, uint32_t const to)
+	{
+		tile.heights[to] = tile.heights[from];
+
+		if (!tile.kinds.empty())
+		{
+			tile.kinds[to] = tile.kinds[from];
+		}
+	});
 }
 
 // A sample at a tile's edge, where others may have it too.
@@ -426,7 +435,7 @@ std::expected<void, std::string> CHeightField::AddParents()
 			// The ones beneath it lie before it, and are whole by now.
 			if (node.isLeaf)
 			{
-				SpreadOverHoles(node.tile);
+				FillHoles(node.tile);
 			}
 			else
 			{
@@ -508,7 +517,7 @@ void CHeightField::FillParent(SNode& node) const
 		}
 	}
 
-	SpreadOverHoles(node.tile);
+	FillHoles(node.tile);
 }
 
 //////////////////////////////////////////////////////////////////////////
@@ -758,7 +767,7 @@ void CHeightField::FindNormals(uint32_t const index)
 		beside[side] = (other != InvalidIndex) ? &m_nodes[other].tile : nullptr;
 	}
 
-	// The tile's samples and one more each way, its neighbours'. Not a number where there is no ground, on which nothing leans.
+	// The tile's samples and one more each way, its neighbours'. Not a number where there is no ground, and no slope is taken from there.
 	constexpr uint32_t Width{ SamplesPerSide + 2u };
 	std::vector<float> heights(size_t{ Width } * Width, std::numeric_limits<float>::quiet_NaN());
 
@@ -815,6 +824,9 @@ void CHeightField::FindNormals(uint32_t const index)
 
 		node.normals[i] = SPackedNormal{ .x = static_cast<int8_t>(Math::Round(normal.x * Whole)), .z = static_cast<int8_t>(Math::Round(normal.z * Whole)) };
 	}
+
+	// A coarser level's ground closes small holes, and is shaded by these samples.
+	SpreadOverHoles(node.tile, [&node](uint32_t const from, uint32_t const to) { node.normals[to] = node.normals[from]; });
 }
 
 //////////////////////////////////////////////////////////////////////////

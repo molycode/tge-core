@@ -333,7 +333,7 @@ TEST(HeightField, ACoarserQuadIsAHoleWhereHalfOfItIs)
 	EXPECT_FALSE(pParent->patches[1].hasHoles);
 }
 
-// Tools leave what they like there. Negative controls: SpreadOverHoles left out; HasGroundAt always true.
+// Tools leave what they like there. Negative controls: FillHoles left out; HasGroundAt always true.
 //////////////////////////////////////////////////////////////////////////
 TEST(HeightField, WhatLiesUnderAHoleIsNowhereSeen)
 {
@@ -391,6 +391,36 @@ TEST(HeightField, WhatLiesUnderAHoleIsNowhereSeen)
 	for (SNode const& node : field.GetNodes())
 	{
 		EXPECT_TRUE(std::ranges::all_of(node.tile.heights, [](uint16_t const height) { return height == 22'500u; })) << "Level " << node.tile.level;
+	}
+}
+
+// A coarser level closes a small hole, and what is drawn there is shaded by the finest samples.
+// Negative control: FindNormals without SpreadOverHoles.
+//////////////////////////////////////////////////////////////////////////
+TEST(HeightField, UnderAHoleItLeansAsAtItsRim)
+{
+	STerrainData data{ MakeTerrain(GetRamp, GetTwoSizes()) };
+
+	for (STile& tile : data.tiles)
+	{
+		for (uint32_t i{ 0u }; i < 100u; ++i)
+		{
+			CutHole(tile, 40u + i % 10u, 60u + i / 10u);
+		}
+	}
+
+	CHeightField field;
+	ASSERT_TRUE(field.Initialize(std::move(data)).has_value());
+
+	for (SNode const& node : field.GetNodes())
+	{
+		if (node.tile.level == 0u)
+		{
+			SPackedNormal const rim{ node.normals[64u * SamplesPerSide + 38u] };
+
+			EXPECT_NE(rim, SPackedNormal{});
+			EXPECT_EQ(node.normals[65u * SamplesPerSide + 45u], rim);
+		}
 	}
 }
 
