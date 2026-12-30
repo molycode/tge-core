@@ -3,6 +3,7 @@ add_executable(TgeCoreTerrainTests
 	main.cpp
 	ground.cpp
 	test_height_field.cpp
+	test_kinds.cpp
 	test_raycast.cpp
 )
 

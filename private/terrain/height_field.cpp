@@ -51,6 +51,12 @@ uint16_t GetSample(STile const& tile, uint32_t const x, uint32_t const z)
 }
 
 //////////////////////////////////////////////////////////////////////////
+uint16_t GetKinds(STile const& tile, uint32_t const sample)
+{
+	return tile.kinds.empty() ? uint16_t{ 0u } : tile.kinds[sample];
+}
+
+//////////////////////////////////////////////////////////////////////////
 void AddHole(STile& tile, uint32_t const x, uint32_t const z)
 {
 	tile.holes.resize(HoleWordsPerTile);
@@ -78,7 +84,7 @@ Math::UVec2 GetAlong(ESide const side, uint32_t const along, uint32_t const last
 	TGE_UNREACHABLE("A tile has four sides");
 }
 
-// Under a hole the ground goes on as high as what is nearest: a corner of the quads at its rim melts there where the next level has no ground.
+// Under a hole the ground goes on as high as what is nearest, and of its kinds: a corner of the quads at its rim melts there where the next level has no ground.
 //////////////////////////////////////////////////////////////////////////
 void SpreadOverHoles(STile& tile)
 {
@@ -105,6 +111,12 @@ void SpreadOverHoles(STile& tile)
 			if (isInside && isReached[to] == 0u)
 			{
 				tile.heights[to] = tile.heights[from];
+
+				if (!tile.kinds.empty())
+				{
+					tile.kinds[to] = tile.kinds[from];
+				}
+
 				isReached[to]    = 1u;
 				reached.emplace_back(to);
 			}
@@ -123,6 +135,7 @@ struct SEdgeSample final
 	Math::IVec2 steps{ 0 };  // from the terrain's origin
 	uint32_t    node{ 0u };
 	uint16_t    height{ 0u };
+	uint16_t    kinds{ 0u };
 };
 
 // The corners of a quad, whose two triangles meet from its most x to its most z: the grid it is drawn on has them so.
@@ -314,7 +327,8 @@ std::expected<void, std::string> CHeightField::AddTiles(std::vector<STile>& tile
 
 	for (STile& tile : tiles)
 	{
-		bool const isWhole{ tile.heights.size() == SamplesPerTile && (tile.holes.empty() || tile.holes.size() == HoleWordsPerTile) };
+		bool const isWhole{ tile.heights.size() == SamplesPerTile && (tile.holes.empty() || tile.holes.size() == HoleWordsPerTile)
+			                && (tile.kinds.empty() || tile.kinds.size() == SamplesPerTile) };
 		bool const isNear{ tile.level <= MaxLevel
 			               && std::ranges::all_of(std::array{ tile.place.x, tile.place.y }, [level = tile.level](int32_t const place)
 			               {
@@ -445,6 +459,8 @@ void CHeightField::FillParent(SNode& node) const
 		{
 			STile const& finer{ m_nodes[node.children[child]].tile };
 
+			node.tile.kinds.resize(finer.kinds.empty() ? node.tile.kinds.size() : SamplesPerTile, uint16_t{ 0u });
+
 			for (uint32_t i{ 0u }; i < (HalfTile + 1u) * (HalfTile + 1u); ++i)
 			{
 				uint32_t const x{ i % (HalfTile + 1u) };
@@ -456,6 +472,11 @@ void CHeightField::FillParent(SNode& node) const
 
 					node.tile.heights[sample] = GetSample(finer, 2u * x, 2u * z);
 					hasHeight[sample]         = 1u;
+
+					if (!node.tile.kinds.empty())
+					{
+						node.tile.kinds[sample] = GetKinds(finer, 2u * z * SamplesPerSide + 2u * x);
+					}
 				}
 			}
 		}
@@ -548,7 +569,8 @@ std::expected<void, std::string> CHeightField::CheckEdges() const
 			{
 				samples.emplace_back(SEdgeSample{ .steps  = (tile.place * static_cast<int32_t>(QuadsPerTile) + Math::IVec2{ sample }) * static_cast<int32_t>(1u << tile.level),
 					                              .node   = index,
-					                              .height = GetSample(tile, sample.x, sample.y) });
+					                              .height = GetSample(tile, sample.x, sample.y),
+					                              .kinds  = GetKinds(tile, sample.y * SamplesPerSide + sample.x) });
 			}
 		}
 	}
@@ -557,7 +579,7 @@ std::expected<void, std::string> CHeightField::CheckEdges() const
 
 	auto const differ{ std::ranges::adjacent_find(samples, [](SEdgeSample const& one, SEdgeSample const& other)
 	{
-		return one.steps == other.steps && one.height != other.height;
+		return one.steps == other.steps && (one.height != other.height || one.kinds != other.kinds);
 	}) };
 
 	if (differ != samples.end())

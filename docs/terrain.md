@@ -9,6 +9,7 @@ height never disagree by more than a coarser level's error.
 | `CHeightField` | the ground made of it: coarser levels over the tiles, normals, boxes, holes; `GetHeight` and `Raycast` |
 | `SNode` | a tile, or one made of every second sample of the four beneath it |
 | `SPatch` | 32x32 quads of a node: what a renderer culls and draws at once |
+| `SKinds`, `LimitKinds` | which kinds of ground a sample has |
 
 ## What a file must keep to
 
@@ -19,7 +20,7 @@ height never disagree by more than a coarser level's error.
 - **One range of heights for all of it.** With one a tile, two would round the samples they share each its own way, and a crack would open.
 - **No tile lies over another, and beside each only ones of its own size, half or twice it.** A border of two sizes then takes no more than
   a finer edge that is drawn as its parent's (`SNode::coarserSides`).
-- **Samples that two tiles share are the same**, wherever both have a quad at them. A sample that no quad of its tile touches says nothing: it may be
+- **Samples that two tiles share are the same**, their kinds of ground too, wherever both have a quad at them. A sample that no quad of its tile touches says nothing: it may be
   anything, in each of the tiles that share it.
 - At most 2048 tiles with the coarser levels, the layers of a texture array: 4 km at a metre take 1364.
 
@@ -37,6 +38,16 @@ height never disagree by more than a coarser level's error.
   bound and never a mean: a shadow drawn from a coarser level by a mean had dark marks wherever single vertices strayed further. Where one of the two has a hole it says nothing.
 - A quad's triangles meet from its most x to its most z, as the renderer's grid has them.
 
+## Kinds of ground
+
+A sample has two kinds of 32 and the second's share in 63 steps, 16 bits in all; a number for whoever draws it to give a material. A tile that names none is all of kind 0.
+A coarser level takes those of its samples, and under a hole they go on as at its rim, like the heights.
+
+**A quad's four corners have three kinds at most**, as many as a pixel is blended of. `LimitKinds` sees to it for a tool that made or painted them, over all tiles at once, or two would
+part where they meet: the kind a quad has least of gives way to what its sample has beside it, or else to the one of the quad's that most of the ground is. A hole's quad may have more.
+`Initialize` does not check it: a quad of more is drawn with three of them. **A coarser level is not held to it either**: its quads span more ground and may have a fourth
+between them, which is left out where it is drawn. It happens only where four kinds meet within one such quad.
+
 ## Rays
 
 `Raycast` goes through the quads one by one and looks for where the ray changes sides of the ground, not for a hit of each triangle: at a seam
@@ -44,4 +55,4 @@ two triangles round the same height each its own way, and a ray may pass both. I
 
 ## Cost
 
-A node is 33 KiB of heights and as much of normals.
+A node is 33 KiB of heights, as much of normals, and as much of kinds where it has other than kind 0.

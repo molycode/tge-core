@@ -13,6 +13,7 @@ struct STile final
 	uint32_t              level{ 0u };
 	std::vector<uint16_t> heights;       // SamplesPerTile of them, a row along x after the other
 	std::vector<uint32_t> holes;         // HoleWordsPerTile, a bit set where a quad is missing; empty where none is
+	std::vector<uint16_t> kinds{};       // of the ground: SamplesPerTile of PackKinds; empty where all of it is kind 0
 
 	bool operator==(STile const&) const = default;
 };
