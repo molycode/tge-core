@@ -770,9 +770,9 @@ void CHeightField::FindNormals(uint32_t const index)
 		float const    riseZ{ hasGround ? slopeOfStep * findRise(at, Width) : 0.0f };
 
 		Math::Vec3 const normal{ Math::Normalize(Math::Vec3{ -riseX, 1.0f, -riseZ }) };
-		constexpr float  Whole{ static_cast<float>(std::numeric_limits<int16_t>::max()) };
+		constexpr float  Whole{ static_cast<float>(std::numeric_limits<int8_t>::max()) };
 
-		node.normals[i] = SPackedNormal{ .x = static_cast<int16_t>(Math::Round(normal.x * Whole)), .z = static_cast<int16_t>(Math::Round(normal.z * Whole)) };
+		node.normals[i] = SPackedNormal{ .x = static_cast<int8_t>(Math::Round(normal.x * Whole)), .z = static_cast<int8_t>(Math::Round(normal.z * Whole)) };
 	}
 }
 

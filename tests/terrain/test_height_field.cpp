@@ -100,6 +100,8 @@ TEST(HeightField, HasNoHeightBesideItsTiles)
 //////////////////////////////////////////////////////////////////////////
 TEST(HeightField, ItsNormalsAreTheGrounds)
 {
+	constexpr double HalfAStep{ 0.5 / 127.0 };
+
 	CHeightField field;
 	ASSERT_TRUE(field.Initialize(MakeTerrain(GetHills, GetTwoSizes())).has_value());
 
@@ -123,14 +125,14 @@ TEST(HeightField, ItsNormalsAreTheGrounds)
 					Math::DVec2 const slope{ 1.2 * std::cos(0.1 * place.x) * std::cos(0.125 * place.y), -1.5 * std::sin(0.1 * place.x) * std::sin(0.125 * place.y) };
 					Math::DVec3 const normal{ glm::normalize(Math::DVec3{ -slope.x, 1.0, -slope.y }) };
 
-					worst = std::max({ worst, std::abs(static_cast<double>(node.normals[i].x) / 32767.0 - normal.x),
-					                   std::abs(static_cast<double>(node.normals[i].z) / 32767.0 - normal.z) });
+					worst = std::max({ worst, std::abs(static_cast<double>(node.normals[i].x) / 127.0 - normal.x),
+					                   std::abs(static_cast<double>(node.normals[i].z) / 127.0 - normal.z) });
 				}
 			}
 		}
 
 		EXPECT_GT(worst, 0.0) << "No normal of level " << level << " was looked at";
-		EXPECT_LT(worst, 0.004 * quad * quad + 0.003) << "Level " << level;
+		EXPECT_LT(worst, 0.004 * quad * quad + 0.003 + HalfAStep) << "Level " << level;
 	}
 }
 

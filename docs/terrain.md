@@ -29,8 +29,8 @@ height never disagree by more than a coarser level's error.
   next moves each odd vertex to the even one before it, and stands exactly on it at the end.
 - **Edges beside a coarser tile are straightened**: a finer tile's odd samples there are put between the ones they share, or the ground had a step.
   Where the finer has a hole at one of those, the coarser's height counts.
-- **Normals** by the samples on either side, neighbours' included, before the edges are straightened, or by one side where the other has no ground. In 16 bits: a step of 8 is 2 % of the
-  light on smooth ground under a sun 20 degrees up.
+- **Normals** by the samples on either side, neighbours' included, before the edges are straightened, or by one side where the other has no ground. In 8 bits, x and z:
+  a step is 2 % of the light under a sun 20 degrees up, and beside 16 bits it did not show on the island's sand under one 10 degrees up, with its normal map or without.
 - **A coarser quad is a hole where half of it is, or where one of its corners has no ground.** Where a level has no tile, its quads are holes. So
   every corner that is drawn is a height of the file, and under a hole the ground goes on as high as its rim, for the corners there that melt to a place under it.
 - A quad's triangles meet from its most x to its most z, as the renderer's grid has them.
@@ -42,4 +42,4 @@ two triangles round the same height each its own way, and a ray may pass both. I
 
 ## Cost
 
-A node is 33 KiB of heights and 65 of normals.
+A node is 33 KiB of heights and as much of normals.
