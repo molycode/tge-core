@@ -10,6 +10,8 @@ height never disagree by more than a coarser level's error.
 | `SNode` | a tile, or one made of every second sample of the four beneath it |
 | `SPatch` | 32x32 quads of a node: what a renderer culls and draws at once |
 | `SKinds`, `LimitKinds` | which kinds of ground a sample has |
+| `SRule`, `STile::painted` | for a tool: where a kind lies by itself, and what a hand has laid all the same |
+| `IsHole`, `HasGroundAt` | whether a quad is missing, and whether a sample says anything |
 
 ## What a file must keep to
 
@@ -57,6 +59,9 @@ A coarser level takes those of its samples, and under a hole they go on as at it
 part where they meet: the kind a quad has least of gives way to what its sample has beside it, or else to the one of the quad's that most of the ground is. A hole's quad may have more.
 `Initialize` does not check it: a quad of more is drawn with three of them. **A coarser level is not held to it either**: its quads span more ground and may have a fourth
 between them, which is left out where it is drawn. It happens only where four kinds meet within one such quad.
+
+**A file may say how its kinds came about**, for a tool that edits them: rules, each a kind between two slopes and two heights, the later over the ones before, and a bit a sample that a hand has painted, where no rule changes
+anything. The field makes nothing of either: the ground is of the kinds that its tiles have. It keeps the bits, as they are the tiles' own (`GetTile`), and not the rules.
 
 ## Rays
 

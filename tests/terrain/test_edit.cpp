@@ -221,7 +221,9 @@ TEST(TerrainEdit, ItSharesEveryNodeThatStaysAsItIs)
 // Negative control: GetTile without the given edges.
 TEST(TerrainEdit, ItsDataMakesTheSameGround)
 {
-	STerrainData const                        data{ MakeTerrain(GetHills, GetTwoSizes()) };
+	STerrainData data{ MakeTerrain(GetHills, GetTwoSizes()) };
+	data.tiles.front().painted.assign(PaintedWordsPerTile, 0x00FF00FFu);
+
 	std::shared_ptr<CHeightField const> const field{ MakeField(data) };
 	STerrainData                              kept{ field->GetData() };
 
@@ -256,6 +258,10 @@ TEST(TerrainEdit, RefusesTilesThatDoNotFit)
 	STile half{ data.tiles.front() };
 	half.heights.resize(100u);
 	EXPECT_FALSE(WhyRefused(*field, { half }).empty());
+
+	STile halfPainted{ data.tiles.front() };
+	halfPainted.painted.resize(3u);
+	EXPECT_FALSE(WhyRefused(*field, { halfPainted }).empty());
 
 	EXPECT_FALSE(WhyRefused(*field, { data.tiles.front(), data.tiles.front() }).empty());
 	EXPECT_EQ(WhyRefused(*field, { data.tiles.front() }), "");

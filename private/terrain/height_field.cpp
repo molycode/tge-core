@@ -1,10 +1,9 @@
 #include <tge/terrain/height_field.hpp>
 
-#include "holes.hpp"
-
 #include <tge/assert.hpp>
 #include <tge/math/constants.hpp>
 #include <tge/math/functions.hpp>
+#include <tge/terrain/holes.hpp>
 #include <tge/terrain/side.hpp>
 #include <tge/terrain/terrain_data.hpp>
 
@@ -70,7 +69,9 @@ void AddHole(STile& tile, uint32_t const x, uint32_t const z)
 //////////////////////////////////////////////////////////////////////////
 bool IsWhole(STile const& tile)
 {
-	return tile.heights.size() == SamplesPerTile && (tile.holes.empty() || tile.holes.size() == HoleWordsPerTile) && (tile.kinds.empty() || tile.kinds.size() == SamplesPerTile);
+	auto const isPart = [](auto const& part, uint32_t const size) { return part.empty() || part.size() == size; };
+
+	return tile.heights.size() == SamplesPerTile && isPart(tile.holes, HoleWordsPerTile) && isPart(tile.kinds, SamplesPerTile) && isPart(tile.painted, PaintedWordsPerTile);
 }
 
 //////////////////////////////////////////////////////////////////////////

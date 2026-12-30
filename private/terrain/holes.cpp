@@ -1,4 +1,4 @@
-#include "holes.hpp"
+#include <tge/terrain/holes.hpp>
 
 #include <tge/terrain/grid.hpp>
 #include <tge/terrain/tile.hpp>

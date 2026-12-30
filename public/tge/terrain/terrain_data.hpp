@@ -1,5 +1,6 @@
 #pragma once
 
+#include <tge/terrain/rule.hpp>
 #include <tge/terrain/tile.hpp>
 #include <vector>
 
@@ -15,6 +16,7 @@ struct STerrainData final
 	float heightStep{ 0.01f };   // from one value to the next
 
 	std::vector<STile> tiles;
+	std::vector<SRule> rules{};  // by which a tool lays the kinds that no hand has painted, the later over the ones before; the ground is as the tiles have it
 
 	bool operator==(STerrainData const&) const = default;
 };

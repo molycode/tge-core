@@ -18,6 +18,9 @@ constexpr uint32_t PatchesPerTile{ PatchesPerSide * PatchesPerSide };
 constexpr uint32_t HoleWordsPerRow{ QuadsPerTile / 32u };
 constexpr uint32_t HoleWordsPerTile{ HoleWordsPerRow * QuadsPerTile };
 
+// A bit a sample.
+constexpr uint32_t PaintedWordsPerTile{ (SamplesPerTile + 31u) / 32u };
+
 // What a texture array of any desktop card has layers for: 4 km at a metre, with its coarser levels, takes 1364.
 constexpr uint32_t MaxNodes{ 2048u };
 } // namespace Tge::Terrain

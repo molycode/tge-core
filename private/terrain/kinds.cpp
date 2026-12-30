@@ -1,9 +1,8 @@
 #include <tge/terrain/kinds.hpp>
 
-#include "holes.hpp"
-
 #include <tge/math/types.hpp>
 #include <tge/terrain/grid.hpp>
+#include <tge/terrain/holes.hpp>
 #include <tge/terrain/tile.hpp>
 
 #include <algorithm>
