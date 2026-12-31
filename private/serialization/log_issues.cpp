@@ -1,4 +1,5 @@
 #include <tge/serialization/log_issues.hpp>
+#include "issue_sink.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -86,6 +87,11 @@ void LogIssues(Logging::CLog const& log, std::string_view const source, std::spa
 	for (std::string const& line : Summarize(source, issues))
 	{
 		log.Warning("{}", line);
+	}
+
+	if (Impl::gIssueSink != nullptr)
+	{
+		Impl::gIssueSink->insert(Impl::gIssueSink->end(), issues.begin(), issues.end());
 	}
 }
 } // namespace Tge::Serialization

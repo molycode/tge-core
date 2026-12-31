@@ -1,5 +1,6 @@
 #pragma once
 
+#include <tge/reflection/are_names_apart.hpp>
 #include <tge/reflection/description.hpp>
 #include <tge/reflection/num_members.hpp>
 #include <tge/reflection/raw_value.hpp>
@@ -231,17 +232,11 @@ consteval bool HaveNamesOfTheirOwn(std::array<SFieldInfo, NumFields> const& fiel
 
 	for (size_t left{ 0u }; left < NumFields; ++left)
 	{
-		areOwn = areOwn && !fields[left].name.empty();
+		areOwn = areOwn && !fields[left].name.empty() && (fields[left].name != fields[left].meta.formerly);
 
-		for (size_t right{ 0u }; right < NumFields; ++right)
+		for (size_t right{ left + 1u }; right < NumFields; ++right)
 		{
-			std::string_view const former{ fields[left].meta.formerly };
-
-			// A name is a value or a block with values in it. A former one may be a block's now: a number that became one.
-			bool const isBlockOfOther{ fields[right].name.starts_with(fields[left].name) && fields[right].name.substr(fields[left].name.size()).starts_with('.') };
-
-			areOwn = areOwn && !isBlockOfOther && ((left == right) || (fields[left].name != fields[right].name)) && (former.empty() || (former != fields[right].name))
-			      && ((left == right) || former.empty() || (former != fields[right].meta.formerly));
+			areOwn = areOwn && AreNamesApart(fields[left], fields[right]);
 		}
 	}
 

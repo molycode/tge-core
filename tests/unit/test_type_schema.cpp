@@ -19,6 +19,7 @@
 #include <array>
 #include <cstdint>
 #include <expected>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -60,6 +61,7 @@ struct SLever final
 	SCable                 cable{};
 	std::vector<float>     stops{ 0.25f, 0.5f };
 	std::optional<float>   delay{};
+	float                  reach{ std::numeric_limits<float>::infinity() };
 };
 } // namespace
 } // namespace Tge::Testing
@@ -104,6 +106,7 @@ struct Tge::Reflection::SDescription<Tge::Testing::SLever> final
 		SField{ "cable", &Tge::Testing::SLever::cable },
 		SField{ "stops", &Tge::Testing::SLever::stops },
 		SField{ "delay", &Tge::Testing::SLever::delay },
+		SField{ "reach", &Tge::Testing::SLever::reach, { .min = 0.0, .isInfiniteTaken = true } },
 	};
 };
 
@@ -222,6 +225,45 @@ TEST(TypeSchema, AMadeTypeHoldsItsValuesToTheRulesOfTheirFields)
 	}
 
 	EXPECT_EQ(Write(made.GetInfo(), value.Get()), Write(Reflection::GetTypeInfo<SLever>(), &lever));
+}
+
+//////////////////////////////////////////////////////////////////////////
+// What the compiler refuses of a compiled type: an object under a key that is a number too would end the program at the first write.
+// Negative control: take every name, and the lever with a force of its own and one in a block is written into a number.
+TEST(TypeSchema, AFieldThatNoFileCouldHoldBesideTheOthersIsLeftOut)
+{
+	Serialization::STypeSchema schema{ .name = "lever" };
+
+	for (std::string_view const name : { "force", "force.most", "", ".", "arm..length", "arm.length", "arm", "force" })
+	{
+		schema.fields.emplace_back(Serialization::SFieldSchema{ .name = std::string{ name }, .kind = Reflection::EKind::Float });
+	}
+
+	schema.fields.emplace_back(Serialization::SFieldSchema{ .name = "a.b.c.d.e.f.g.h.i.j", .kind = Reflection::EKind::Float });
+	schema.fields.emplace_back(Serialization::SFieldSchema{ .name = "weight", .kind = Reflection::EKind::Float, .formerly = "force" });
+
+	std::vector<Serialization::SIssue> issues{};
+	Serialization::CMadeType           made{};
+	made.Initialize(schema, issues);
+
+	ASSERT_EQ(made.GetInfo().fields.size(), 2u);
+	EXPECT_EQ(made.GetInfo().fields[0].name, "force");
+	EXPECT_EQ(made.GetInfo().fields[1].name, "arm.length");
+	EXPECT_EQ(issues.size(), 8u);
+}
+
+//////////////////////////////////////////////////////////////////////////
+TEST(TypeSchema, ADefaultThatIsNoValueOfItsFieldIsToldOf)
+{
+	std::vector<Serialization::SIssue> issues{};
+	Serialization::CMadeType           made{};
+
+	made.Initialize(Serialization::STypeSchema{ .name = "lever", .fields = { { .name = "force", .kind = Reflection::EKind::Float, .defaultValue = { "\"much\"" } },
+	                                                                         { .name = "reach", .kind = Reflection::EKind::Float, .min = 1.0f, .defaultValue = { "0" } } } }, issues);
+
+	ASSERT_EQ(issues.size(), 2u);
+	EXPECT_EQ(issues[0].path, "lever.force");
+	EXPECT_EQ(issues[1].path, "lever.reach");
 }
 
 //////////////////////////////////////////////////////////////////////////

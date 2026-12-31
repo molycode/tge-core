@@ -67,7 +67,8 @@ A tool that does not link a game still has to show, check and write what the gam
 - **`Serialization::CMadeType`** makes the type of its schema. Its `STypeInfo` is as good as a compiled one: whatever goes by the
   run-time view reads, writes, compares, copies and shows its values. It holds lists, optionals and rows as the JSON they are. Rules
   between fields (`GetFault`) are code and stay with whoever has the type. A made type is made once and outlives whoever keeps the
-  address of its information.
+  address of its information. A field whose name could not stand in a file beside the others' is left out, which the compiler refuses
+  of a compiled type (`AreNamesApart`), and a default that its field does not take is told of.
 - **`Reflection::SRawValue`** is a value that only its owner knows, kept as the JSON it is in the file: one text for all that say the
   same.
 - **`Reflection::CValue`** holds a value of a type that is known at run time only.
@@ -89,6 +90,10 @@ A tool that does not link a game still has to show, check and write what the gam
 
 An **issue** (`SIssue`) says the line, the path (`models[3].position`) and what became of the value. `LogIssues` makes one warning of
 each kind, however many there are of it, and of a file that is wrong throughout only the first thousand are kept.
+
+**An issue also says what a save over the file would cost** (`EIssueKind`): something stated that was not read, a key that nobody
+reads, or nothing. A key that is close to a known one counts as stated, as it may be a slip of it. A tool that writes many files unseen
+asks for it by a `CIssueWatch`, which has every issue that is logged on its thread.
 
 **A type's rule is asked once all of its fields are read.** Asked after each one, it would depend on the order of the keys: a small
 reach is no fault under a swell that is stated two lines on.

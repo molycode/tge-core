@@ -25,7 +25,7 @@ public:
 	CMadeType() = default;
 	~CMadeType() = default;
 
-	// Once. A default that is none of its field's type is an issue, and the kind's own is taken.
+	// Once. A field whose name a file could not hold beside the others' is left out with an issue, and a default that is no value of its field is the kind's own with one.
 	void Initialize(STypeSchema schema, std::vector<SIssue>& issues);
 
 	Reflection::STypeInfo const& GetInfo() const { return m_info; }
@@ -39,6 +39,8 @@ private:
 		Reflection::STypeInfo               info{};
 	};
 
+	void                         DropFieldsWithoutNames(std::vector<SIssue>& issues);
+	void                         ReadDefault(size_t index, std::vector<SIssue>& issues);
 	Reflection::STypeInfo const& MakeEnum(SFieldSchema const& field);
 	Reflection::STypeInfo const& MakeFieldType(SFieldSchema const& field, std::vector<SIssue>& issues);
 

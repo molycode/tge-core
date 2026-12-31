@@ -1,5 +1,6 @@
 #include "reader.hpp"
 #include "messages.hpp"
+#include "nearest_name.hpp"
 #include "simple_values.hpp"
 
 #include <tge/json/print.hpp>
@@ -104,15 +105,19 @@ std::string CReader::ReadValue(SNode const& node, STypeInfo const& type, void* c
 }
 
 //////////////////////////////////////////////////////////////////////////
-void CReader::AddIssue(SNode const& node, SPath const& path, std::string message)
+void CReader::AddIssue(SNode const& node, SPath const& path, std::string message, EIssueKind const kind)
 {
 	if (m_issues.size() < MostIssues)
 	{
-		m_issues.emplace_back(node.line, ToText(path), std::move(message));
+		m_issues.emplace_back(node.line, ToText(path), std::move(message), kind);
 	}
 	else if (m_issues.size() == MostIssues)
 	{
-		m_issues.emplace_back(node.line, "", "there is more here and behind it that could not be taken as it stands");
+		m_issues.emplace_back(node.line, "", "there is more here and behind it that could not be taken as it stands", kind);
+	}
+	else if (kind == EIssueKind::Loss)
+	{
+		m_issues.back().kind = EIssueKind::Loss;
 	}
 }
 
@@ -261,7 +266,7 @@ void CReader::FindFields(SNode const& block, std::string_view const prefix, SOpe
 
 			if (same != blocks.end())
 			{
-				AddIssue(**same, path, "is stated twice; the last one counts");
+				AddIssue(**same, path, "is stated twice; the last one counts", EIssueKind::Note);
 				*same = pChild;
 			}
 			else
@@ -279,7 +284,7 @@ void CReader::FindFields(SNode const& block, std::string_view const prefix, SOpe
 		}
 		else
 		{
-			AddIssue(*pChild, path, DescribeUnknown(object.type, name));
+			AddIssue(*pChild, path, DescribeUnknown(object.type, name), FindNearestName(object.type, name).empty() ? EIssueKind::UnknownKey : EIssueKind::Loss);
 		}
 	}
 
@@ -302,12 +307,12 @@ void CReader::TakeField(SNode const& node, std::string_view const name, SFieldIn
 	}
 	else if (stated.isFormer == found.isFormer)
 	{
-		AddIssue(*stated.pNode, SPath{ &object.path, name }, "is stated twice; the last one counts");
+		AddIssue(*stated.pNode, SPath{ &object.path, name }, "is stated twice; the last one counts", EIssueKind::Note);
 		stated = found;
 	}
 	else
 	{
-		AddIssue(found.isFormer ? node : *stated.pNode, SPath{ &object.path, field.meta.formerly }, DescribeFormer(field));
+		AddIssue(found.isFormer ? node : *stated.pNode, SPath{ &object.path, field.meta.formerly }, DescribeFormer(field), EIssueKind::Note);
 		stated = found.isFormer ? stated : found;
 	}
 }
@@ -358,7 +363,7 @@ std::string CReader::ReadField(SOpenObject const& object, size_t const index)
 
 	if ((field.meta.stated == Reflection::EStated::Always) && (stated.pNode == nullptr))
 	{
-		AddIssue(object.node, SPath{ &object.path, field.name }, "is not stated; its default is taken");
+		AddIssue(object.node, SPath{ &object.path, field.name }, "is not stated; its default is taken", EIssueKind::Note);
 	}
 
 	if (isRequired && ((stated.pNode == nullptr) || !fault.empty()))

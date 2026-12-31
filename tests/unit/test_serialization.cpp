@@ -5,6 +5,8 @@
 #include <tge/reflection/describe_guid.hpp>
 #include <tge/reflection/description.hpp>
 #include <tge/reflection/find_fault.hpp>
+#include <tge/logging/log.hpp>
+#include <tge/serialization/issue_watch.hpp>
 #include <tge/serialization/log_issues.hpp>
 #include <tge/serialization/text.hpp>
 #include <tge/testing/random_value.hpp>
@@ -597,6 +599,34 @@ TEST(Serialization, AValueThatNobodyKnowsIsKeptAsItIs)
 	EXPECT_TRUE(issues.empty()) << Describe(issues);
 	EXPECT_EQ(Serialization::WriteText(SParcel{ "a", { "{ torn" } }, LineFormat, issues), "{\n\t\"version\": 1,\n\t\"label\": \"a\"\n}\n");
 	EXPECT_EQ(Describe(issues), "0: held is no JSON; it is left out");
+}
+
+//////////////////////////////////////////////////////////////////////////
+// A tool that writes what it read over its file has to know which of the two it is.
+// Negative control: count a slip of a known key among the keys that nobody reads, and "powr" is thrown away.
+TEST(Serialization, AWatchKnowsWhetherAFileWouldLoseSomething)
+{
+	static constexpr SFormat LampFormat{ .noun = "lamp" };
+	Logging::CLog const log{ "SerializationTests" };
+
+	auto const hasLoss{ [&log](std::string_view const text)
+	{
+		std::vector<SIssue>        issues{};
+		Serialization::CIssueWatch watch{};
+
+		watch.Initialize();
+		static_cast<void>(Serialization::ReadText<SLamp>(text, LampFormat, issues));
+		Serialization::LogIssues(log, "lamp", issues);
+		watch.Terminate();
+		EXPECT_EQ(watch.GetIssues().size(), 1u) << text;
+
+		return watch.HasLoss();
+	} };
+
+	EXPECT_FALSE(hasLoss(R"({ "version": 1, "mood": "calm", "power": 3, "somethingFromLongAgo": 1 })"));
+	EXPECT_FALSE(hasLoss(R"({ "version": 1, "mood": "calm", "power": 3, "power": 4 })"));
+	EXPECT_TRUE(hasLoss(R"({ "version": 1, "mood": "calm", "powr": 3 })"));
+	EXPECT_TRUE(hasLoss(R"({ "version": 1, "mood": "calm", "power": "3" })"));
 }
 
 //////////////////////////////////////////////////////////////////////////

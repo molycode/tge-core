@@ -5,13 +5,19 @@
 #include <tge/assert.hpp>
 #include <tge/guid.hpp>
 #include <tge/json/document.hpp>
+#include <tge/reflection/are_names_apart.hpp>
 #include <tge/reflection/describe_guid.hpp>
+#include <tge/reflection/find_fault.hpp>
 #include <tge/reflection/get_type_info.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <format>
+#include <limits>
+#include <optional>
+#include <string_view>
 #include <utility>
 
 namespace Tge::Serialization
@@ -25,6 +31,9 @@ using Reflection::STypeInfo;
 
 struct SAnyGuidTag;
 
+// Of blocks in one another that a name stands for: a file is not read deeper than CDocument::MaxDepth.
+constexpr ptrdiff_t MostBlocks{ 8 };
+
 // A value of a made type: one of each field's, by its place.
 struct SMadeValue final
 {
@@ -35,6 +44,12 @@ struct SMadeValue final
 void const* GetMadeField(SFieldInfo const& field, void const* const pOwner)
 {
 	return static_cast<SMadeValue const*>(pOwner)->fields[field.index].Get();
+}
+
+//////////////////////////////////////////////////////////////////////////
+bool IsName(std::string_view const name)
+{
+	return !name.empty() && !name.starts_with('.') && !name.ends_with('.') && !name.contains("..") && (std::ranges::count(name, '.') <= MostBlocks);
 }
 
 //////////////////////////////////////////////////////////////////////////
@@ -66,6 +81,7 @@ void CMadeType::Initialize(STypeSchema schema, std::vector<SIssue>& issues)
 	TGE_ASSERT(m_default == nullptr, "A type is made once: whoever holds its information keeps it");
 
 	m_schema = std::move(schema);
+	DropFieldsWithoutNames(issues);
 	m_fields.reserve(m_schema.fields.size());
 
 	for (SFieldSchema const& field : m_schema.fields)
@@ -98,20 +114,7 @@ void CMadeType::Initialize(STypeSchema schema, std::vector<SIssue>& issues)
 
 	for (size_t index{ 0u }; index < m_fields.size(); ++index)
 	{
-		SFieldInfo const&  field{ m_fields[index] };
-		std::string const& text{ m_schema.fields[index].defaultValue.text };
-
-		if (!text.empty() && (field.pType->kind != EKind::Object))
-		{
-			Json::CDocument                                      document{};
-			std::expected<Json::SNode*, Json::SParseError> const parsed{ document.Parse(text) };
-			std::vector<SIssue>                                  issuesOfIt{};
-
-			if (!parsed.has_value() || !ReadValue(**parsed, *field.pType, GetFieldValue(field, m_default->Get()), issuesOfIt))
-			{
-				issues.emplace_back(0u, std::format("{}.default", field.name), "is no value of its field");
-			}
-		}
+		ReadDefault(index, issues);
 	}
 
 	// From here on a value begins with these.
@@ -120,6 +123,68 @@ void CMadeType::Initialize(STypeSchema schema, std::vector<SIssue>& issues)
 	{
 		return new SMadeValue{ *static_cast<SMadeValue const*>(static_cast<CMadeType const*>(type.pMaker)->m_default->Get()) };
 	};
+}
+
+//////////////////////////////////////////////////////////////////////////
+// What the compiler holds a compiled type to.
+void CMadeType::DropFieldsWithoutNames(std::vector<SIssue>& issues)
+{
+	std::vector<SFieldSchema> kept{};
+	std::vector<SFieldInfo>   names{};
+
+	// The names are views into these.
+	kept.reserve(m_schema.fields.size());
+
+	for (SFieldSchema& field : m_schema.fields)
+	{
+		SFieldInfo const named{ .name = field.name, .meta = { .formerly = field.formerly } };
+
+		if (IsName(field.name) && std::ranges::all_of(names, [&named](SFieldInfo const& other) { return AreNamesApart(other, named); }))
+		{
+			SFieldSchema const& own{ kept.emplace_back(std::move(field)) };
+
+			names.emplace_back(SFieldInfo{ .name = own.name, .meta = { .formerly = own.formerly } });
+		}
+		else
+		{
+			issues.emplace_back(0u, std::format("{}.{}", m_schema.name, field.name), "has no name that it can have beside the other fields; it is left out");
+		}
+	}
+
+	m_schema.fields = std::move(kept);
+}
+
+//////////////////////////////////////////////////////////////////////////
+void CMadeType::ReadDefault(size_t const index, std::vector<SIssue>& issues)
+{
+	SFieldInfo const&  field{ m_fields[index] };
+	std::string const& text{ m_schema.fields[index].defaultValue.text };
+	void* const        pValue{ GetFieldValue(field, m_default->Get()) };
+	bool               isRead{ true };
+
+	if (!text.empty() && (field.pType->kind != EKind::Object))
+	{
+		Json::CDocument                                      document{};
+		std::expected<Json::SNode*, Json::SParseError> const parsed{ document.Parse(text) };
+
+		if (parsed.has_value() && ((*parsed)->kind == Json::EKind::Null) && field.meta.isInfiniteTaken && (field.pType->kind == EKind::Float))
+		{
+			*static_cast<float*>(pValue) = std::numeric_limits<float>::infinity();
+		}
+		else
+		{
+			std::vector<SIssue> issuesOfIt{};
+
+			isRead = parsed.has_value() && ReadValue(**parsed, *field.pType, pValue, issuesOfIt) && issuesOfIt.empty();
+		}
+	}
+
+	std::optional<Reflection::SFault> const fault{ FindRangeFault(field, pValue) };
+
+	if (!isRead || fault.has_value())
+	{
+		issues.emplace_back(0u, std::format("{}.{}", m_schema.name, field.name), "has a default that is no value of it");
+	}
 }
 
 //////////////////////////////////////////////////////////////////////////

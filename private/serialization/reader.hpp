@@ -29,7 +29,7 @@ public:
 	// `pValue` equals `pDefault`, and is left anyhow where there is a fault.
 	std::string ReadValue(Json::SNode const& node, Reflection::STypeInfo const& type, void* pValue, void const* pDefault, SPath const& path);
 
-	void AddIssue(Json::SNode const& node, SPath const& path, std::string message);
+	void AddIssue(Json::SNode const& node, SPath const& path, std::string message, EIssueKind kind = EIssueKind::Loss);
 
 private:
 
