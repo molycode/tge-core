@@ -302,6 +302,30 @@ TEST_F(CTerrainStreamTest, WhatWasSavedIsTheSourcesFromThenOn)
 }
 
 //////////////////////////////////////////////////////////////////////////
+// As one that goes over all of the ground, in a job of its own that read what it lacked.
+// Negative controls: Take that brings the changed nodes alone; TakeReads that puts what comes late over them.
+TEST_F(CTerrainStreamTest, AnEditBringsTheGroundItWasMadeOf)
+{
+	Open(1'000u * MiB);
+	Look(Math::Vec2{ 300.0f }, 10.0f);
+
+	STerrainData                              data{ MakeHills() };
+	std::vector<STile> const                  tiles{ Apply(data, SDab{ .centre = Math::IVec2{ -600 }, .radius = 20, .lift = 500 }) };
+	std::shared_ptr<CHeightField const> const pAll{ ReadMissingGround(*m_pSource, *m_stream.GetField()).value()->Edit(std::vector<STile>{ tiles }).value() };
+
+	// The very ground is on its way.
+	m_stream.WantFinest(m_user, std::array{ GetBoxAt(Math::Vec2{ -300.0f }, 10.0f) });
+	m_stream.Update();
+	m_stream.Take(*pAll);
+	EXPECT_TRUE(IsCutWell(*m_stream.GetField()));
+	EXPECT_EQ(m_stream.GetEdited(), pWhole->FindUnshared(*pWhole->Edit(std::vector<STile>{ tiles }).value()));
+	Wait();
+
+	EXPECT_EQ(CountDifferent(*ReadMissingGround(*m_pSource, *m_stream.GetField()).value(), *pWhole->Edit(std::vector<STile>{ tiles }).value()), 0u);
+	EXPECT_LT(m_stream.GetStats().numFamilies, 40u) << "of 85";
+}
+
+//////////////////////////////////////////////////////////////////////////
 // Negative control: SetSource that leaves the families of a ground that was all there as missing.
 TEST_F(CTerrainStreamTest, GroundThatWasAllThereGoesOnceItIsSaved)
 {

@@ -315,22 +315,46 @@ bool CTerrainStream::HasAll(uint32_t const user) const
 //////////////////////////////////////////////////////////////////////////
 void CTerrainStream::Take(CHeightField const& edited)
 {
-	std::vector<SNodeAt> nodes;
+	std::vector<SNodeAt>        nodes;
+	std::vector<uint32_t> const changed{ m_pField->FindUnshared(edited) };
 
-	for (uint32_t const index : m_pField->FindUnshared(edited))
+	// What of it was read by somebody else, and never here.
+	auto const bring = [&](uint32_t const family)
 	{
-		nodes.emplace_back(edited.GetNodeAt(index));
-		TGE_ASSERT(HasSamples(*nodes.back().pNode) && HasSamples(m_pField->GetNode(index)), "ground was edited that is not there");
-		m_stats.numBytes += GetNumBytes(*nodes.back().pNode) - GetNumBytes(m_pField->GetNode(index));
+		m_families[family].isThere = true;
+		m_present.emplace_back(family);
+
+		for (uint32_t const node : FindFamily(edited, family))
+		{
+			nodes.emplace_back(edited.GetNodeAt(node));
+			m_stats.numBytes += GetNumBytes(*nodes.back().pNode);
+		}
+	};
+
+	for (uint32_t const index : changed)
+	{
+		SNodeAt const at{ edited.GetNodeAt(index) };
+		TGE_ASSERT(HasSamples(*at.pNode), "ground was edited that is not there");
+
+		if (HasSamples(m_pField->GetNode(index)))
+		{
+			nodes.emplace_back(at);
+			m_stats.numBytes += GetNumBytes(*at.pNode) - GetNumBytes(m_pField->GetNode(index));
+		}
 
 		if (m_pShared != nullptr)
 		{
 			uint64_t const own{ m_pShared->pIndex->GetNode(index).edition };
-			m_stats.numEdited += ((nodes.back().pNode->edition != own) ? 1u : 0u) - ((m_pField->GetNode(index).edition != own) ? 1u : 0u);
+			m_stats.numEdited += ((at.pNode->edition != own) ? 1u : 0u) - ((m_pField->GetNode(index).edition != own) ? 1u : 0u);
 
-			if (uint32_t const family{ m_pField->GetNode(index).parent }; family != InvalidIndex)
+			for (uint32_t family{ edited.GetNode(index).parent }; family != InvalidIndex; family = edited.GetNode(family).parent)
 			{
 				m_families[family].isKept = true;
+
+				if (!m_families[family].isThere)
+				{
+					bring(family);
+				}
 			}
 		}
 	}
@@ -499,9 +523,10 @@ void CTerrainStream::TakeReads(std::vector<SNodeAt>& outNodes)
 	{
 		--next;
 		auto& [family, nodes]{ *next };
+		// It may have come with an edit since.
 		bool const isDone{ IsNodeThere(family) };
 
-		if (isDone)
+		if (isDone && !m_families[family].isThere)
 		{
 			m_families[family].isThere = true;
 			m_present.emplace_back(family);
