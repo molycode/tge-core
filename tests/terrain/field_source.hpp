@@ -25,6 +25,8 @@ public:
 	// ~Tge::Terrain::ITerrainSource
 
 	void     Break(uint32_t const family) { m_broken = family; }
+	// As a file that was written without the part an edit goes by.
+	void     LoseFurthest() { m_hasFurthest = false; }
 	// What is coarser takes longer to be read, so that it comes after what lies under it.
 	void     TurnRound() { m_isTurnedRound = true; }
 	// Of families, in the order they were asked for.
@@ -36,6 +38,7 @@ private:
 	STerrainIndex                       m_index;
 	std::optional<uint32_t>             m_broken;
 	bool                                m_isTurnedRound{ false };
+	bool                                m_hasFurthest{ true };
 	mutable std::mutex                  m_mutex;
 	mutable std::vector<uint32_t>       m_reads;  // guarded by it
 };

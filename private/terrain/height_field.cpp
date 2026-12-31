@@ -51,6 +51,9 @@ constexpr uint32_t NodesPerJob{ 4u };
 // Of SNode, over all fields there are.
 std::atomic<uint64_t> gNumEditions{ 0u };
 
+// Of an edition that says what a file holds, and is counted by nobody.
+constexpr uint64_t OfContent{ uint64_t{ 1u } << 63u };
+
 constexpr std::string_view CalledOff{ "the job that makes it was called off" };
 
 constexpr std::array<Math::IVec2, NumSides> Beyond{ Math::IVec2{ -1, 0 }, Math::IVec2{ 1, 0 }, Math::IVec2{ 0, -1 }, Math::IVec2{ 0, 1 } };
@@ -733,7 +736,7 @@ std::expected<void, std::string> CHeightField::Initialize(STerrainIndex const& i
 		return entry.place == node.tile.place && entry.level == node.tile.level && entry.isLeaf == node.isLeaf && entry.error >= 0.0f && Math::IsFinite(entry.error);
 	};
 
-	if (result.has_value() && (m_nodes.size() != index.nodes.size() || !std::ranges::all_of(std::views::iota(0u, m_nodes.size()), isEntry)))
+	if (result.has_value() && (m_nodes.size() != index.nodes.size() || (!index.contents.empty() && index.contents.size() != index.nodes.size()) || !std::ranges::all_of(std::views::iota(0u, m_nodes.size()), isEntry)))
 	{
 		result = std::unexpected{ "its nodes are not those that its tiles make" };
 	}
@@ -746,6 +749,7 @@ std::expected<void, std::string> CHeightField::Initialize(STerrainIndex const& i
 			m_nodes[i]->highest = index.nodes[i].highest;
 			m_nodes[i]->error   = index.nodes[i].error;
 			m_nodes[i]->patches.fill(SPatch{ .lowest = index.nodes[i].lowest, .highest = index.nodes[i].highest, .hasHoles = false, .isEmpty = false });
+			m_nodes[i]->edition = index.contents.empty() ? m_nodes[i]->edition : (index.contents[i] | OfContent);
 		}
 
 		FindBounds();
@@ -785,7 +789,7 @@ std::expected<void, std::string> CHeightField::Initialize(STerrainIndex const& i
 //////////////////////////////////////////////////////////////////////////
 STerrainIndex CHeightField::GetIndex() const
 {
-	STerrainIndex index{ .spacing = m_spacing, .heightOffset = m_heightOffset, .heightStep = m_heightStep, .nodes = {} };
+	STerrainIndex index{ .spacing = m_spacing, .heightOffset = m_heightOffset, .heightStep = m_heightStep, .nodes = {}, .contents = {} };
 	index.nodes.reserve(m_nodes.size());
 
 	for (SNode const& node : GetNodes())
@@ -1472,11 +1476,18 @@ std::expected<std::shared_ptr<CHeightField const>, std::string> CHeightField::Ed
 //////////////////////////////////////////////////////////////////////////
 bool CHeightField::HasGroundRound(uint32_t const leaf) const
 {
-	auto const isThere = [this](uint32_t const level, Math::IVec2 const& place)
+	auto const isNodeThere = [this](uint32_t const node)
+	{
+		std::shared_ptr<SLevelGaps const> const& pGaps{ m_nodes[node]->pGaps };
+
+		return HasSamples(*m_nodes[node]) && (pGaps == nullptr || !pGaps->highest.empty());
+	};
+
+	auto const isThere = [this, &isNodeThere](uint32_t const level, Math::IVec2 const& place)
 	{
 		uint32_t const node{ FindNode(level, place) };
 
-		return node == InvalidIndex || HasSamples(*m_nodes[node]);
+		return node == InvalidIndex || isNodeThere(node);
 	};
 
 	auto const isAllThere = [&isThere](uint32_t const level, Math::IVec2 const& least, Math::IVec2 const& most)
@@ -1505,7 +1516,11 @@ bool CHeightField::HasGroundRound(uint32_t const leaf) const
 		isThereRound = isAllThere(over.level, over.place - NodesRoundAnEdit, over.place + NodesRoundAnEdit);
 	}
 
-	return isThereRound;
+	// At a corner one of any other size may meet it, and has a sample in common.
+	std::vector<uint32_t> touching;
+	FindTouching(tile, touching);
+
+	return isThereRound && std::ranges::all_of(touching, isNodeThere);
 }
 
 //////////////////////////////////////////////////////////////////////////

@@ -26,7 +26,8 @@ struct STerrainIndex final
 	float heightOffset{ 0.0f };
 	float heightStep{ 0.01f };
 
-	std::vector<SEntry> nodes;  // in the order of CHeightField::GetNodes
+	std::vector<SEntry>   nodes;     // in the order of CHeightField::GetNodes
+	std::vector<uint64_t> contents;  // of each: the same number is the same ground, in whichever file; or empty, where nobody knows
 
 	bool operator==(STerrainIndex const&) const = default;
 };

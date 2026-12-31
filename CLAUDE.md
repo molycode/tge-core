@@ -162,7 +162,7 @@ which chain-loads emsdk's toolchain from `TGE_EMSDK_PATH` (or `EMSDK`); a user p
 - **Platform code is a file per platform**, picked in CMake (`posix/`, `windows/`, `linux/`, `web/` beside the shared
   file), never `#ifdef`s in shared code; likewise the thread variants (`thread_support/threads.cpp`, `none.cpp`).
 - **Not built for the web yet**: TgeProcess, the event loop and all of TgeIO but `ReadWholeFile`, `CFileReader`, `WriteFileAtomically`,
-  `AppendToFile`, `GetFileStamp` and `GetUserFolder` (nothing there uses the rest); rpmalloc never (`TGE_ENABLE_GLOBAL_ALLOCATOR` defaults off there
+  `CFileAppender`, `GetFileStamp` and `GetUserFolder` (nothing there uses the rest); rpmalloc never (`TGE_ENABLE_GLOBAL_ALLOCATOR` defaults off there
   and refuses on).
 - **JavaScript glue is a library of its target** (`private/io/web/user_folders.js`), named by the target's link options and
   installed beside the package's CMake files. It overrides `IDBFS.queuePersist`, Emscripten's own: an emsdk that

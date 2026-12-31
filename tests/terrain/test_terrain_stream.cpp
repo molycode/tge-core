@@ -8,6 +8,7 @@
 #include <tge/math/constants.hpp>
 #include <tge/terrain/height_field.hpp>
 #include <tge/terrain/node.hpp>
+#include <tge/terrain/node_at.hpp>
 #include <tge/terrain/terrain_data.hpp>
 #include <tge/terrain/terrain_stream.hpp>
 
@@ -18,6 +19,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <random>
@@ -267,7 +269,7 @@ TEST_F(CTerrainStreamTest, EditedGroundStaysAndCanBeTakenBackHoweverFarOffOneWas
 
 //////////////////////////////////////////////////////////////////////////
 // Saved while it goes on being edited: what the file has by now is no edit, whatever it was, and the rest is read of it.
-// Negative controls: SetSource that gives the new source's nodes editions of their own; that leaves the old one's reads marked as under way.
+// Negative controls: SetSource that asks for the same tiles alone; SetSource that gives the new source's nodes editions of their own; that leaves the old one's reads marked as under way.
 TEST_F(CTerrainStreamTest, WhatWasSavedIsTheSourcesFromThenOn)
 {
 	Open(1'000u * MiB);
@@ -299,6 +301,7 @@ TEST_F(CTerrainStreamTest, WhatWasSavedIsTheSourcesFromThenOn)
 	m_stream.Take(*pSaved);
 	EXPECT_TRUE(m_stream.GetEdited().empty());
 	EXPECT_FALSE(m_stream.SetSource(std::make_shared<CFieldSource>(MakeField(MakeTerrain(GetHills, std::vector{ STilePlace{ Math::IVec2{ 0 } } }))), *pSaved).has_value()) << "another ground";
+	EXPECT_FALSE(m_stream.SetSource(std::make_shared<CFieldSource>(pWhole), *pSaved).has_value()) << "as somebody else saved it";
 }
 
 //////////////////////////////////////////////////////////////////////////
@@ -418,6 +421,170 @@ TEST_F(CTerrainStreamTest, WhatCannotBeReadStaysCoarserAndIsNotAskedForAgain)
 	}
 
 	EXPECT_EQ(m_pSource->GetReads().size(), numReads);
+}
+
+//////////////////////////////////////////////////////////////////////////
+// What lies under it can be read, and is of no use. Whoever waits for it would wait for ever, as the brush did, and a game for its terrain.
+// Negative control: GiveUp that marks the family alone.
+TEST_F(CTerrainStreamTest, NobodyWaitsForWhatLiesUnderGroundThatCannotBeRead)
+{
+	Open(1'000u * MiB);
+	m_pSource->TurnRound();
+	m_pSource->Break(pWhole->FindNode(3u, Math::IVec2{ 0 }));
+
+	Look(Math::Vec2{ 10.0f }, 5.0f);
+	EXPECT_TRUE(m_stream.WantsUnreadable(m_user));
+	EXPECT_TRUE(m_stream.IsUnreadable(pWhole->FindNode(1u, Math::IVec2{ 0 })));
+	EXPECT_EQ(m_stream.GetStats().numUnreadable, 1u);
+	EXPECT_EQ(m_stream.GetStats().numLeft, 0u);
+
+	Look(Math::Vec2{ -300.0f }, 5.0f);
+	EXPECT_FALSE(m_stream.WantsUnreadable(m_user));
+	EXPECT_EQ(m_stream.GetField()->FindHeight(Math::Vec2{ -300.0f }).value().error, 0.0f);
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Two that were opened of the same file are the same ground, and of a file that was changed what is other ground is known without its samples.
+// Negative control: Initialize that counts an edition of its own.
+TEST_F(CTerrainStreamTest, WhatAFileHoldsSaysWhichGroundIsAnother)
+{
+	STerrainIndex index{ pWhole->GetIndex() };
+	index.contents.assign_range(std::views::iota(uint64_t{ 0u }, uint64_t{ index.nodes.size() }));
+
+	CHeightField one;
+	CHeightField same;
+	CHeightField other;
+	ASSERT_TRUE(one.Initialize(index).has_value());
+	ASSERT_TRUE(same.Initialize(index).has_value());
+	index.contents[7u] = 1'000'000u;
+	ASSERT_TRUE(other.Initialize(index).has_value());
+
+	EXPECT_TRUE(one.FindUnshared(same).empty());
+	EXPECT_EQ(one.FindUnshared(other), std::vector<uint32_t>{ 7u });
+	EXPECT_EQ(one.FindUnshared(*pWhole).size(), index.nodes.size()) << "whose nodes are counted";
+
+	index.contents.pop_back();
+	EXPECT_FALSE(CHeightField{}.Initialize(index).has_value());
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Negative control: ReadNodes that takes it, and the first edit wrote into nothing.
+TEST_F(CTerrainStreamTest, GroundThatNoEditCanGoByIsNotReadForOne)
+{
+	m_pSource = std::make_shared<CFieldSource>(pWhole);
+	m_pSource->LoseFurthest();
+	EXPECT_FALSE(m_stream.Initialize(m_pSource, 1'000u * MiB, true).has_value());
+	EXPECT_TRUE(m_stream.Initialize(m_pSource, 1'000u * MiB, false).has_value());
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Negative control: MakeRoom that sees the field from before what has come, and counted what went with it for good.
+TEST_F(CTerrainStreamTest, WhatComesAndGoesAtOnceTakesNoRoom)
+{
+	Open(1u);
+	size_t const least{ m_stream.GetStats().numBytes };
+
+	for (uint32_t i{ 0u }; i < 20u; ++i)
+	{
+		m_stream.WantFinest(m_user, std::array{ GetBoxAt(Math::Vec2{ -450.0f + 45.0f * static_cast<float>(i) }, 20.0f) });
+		m_stream.Update();
+		m_stream.Want(m_user, {});
+
+		while (m_stream.GetStats().numBeingRead > 0u)
+		{
+			m_stream.Update();
+		}
+	}
+
+	m_stream.Update();
+	EXPECT_GT(m_stream.GetStats().numReadEver, 20u);
+	EXPECT_EQ(m_stream.GetStats().numFamilies, 0u);
+	EXPECT_EQ(m_stream.GetStats().numBytes, least);
+}
+
+//////////////////////////////////////////////////////////////////////////
+// A ground that was all there, a dab, another that is taken back, a save, and that one made again: its tile came without those beside it, and the next save wrote the file's over it.
+// Negative control: Take that marks no family of a ground that is all there.
+TEST_F(CTerrainStreamTest, AnEditTakenBackBeforeASaveCanBeMadeAgainAfterIt)
+{
+	m_stream.Initialize(pWhole);
+	m_user = m_stream.AddUser();
+	STerrainData             data{ MakeHills() };
+	std::vector<STile> const first{ Apply(data, SDab{ .centre = Math::IVec2{ -600 }, .radius = 20, .lift = 500 }) };
+	std::vector<STile> const second{ Apply(data, SDab{ .centre = Math::IVec2{ 600, 590 }, .radius = 20, .lift = 300 }) };
+	m_stream.Take(*pWhole->Edit(std::vector<STile>{ first }).value());
+
+	std::shared_ptr<CHeightField const> const pFirst{ m_stream.GetField() };
+	std::shared_ptr<CHeightField const> const pBoth{ pFirst->Edit(std::vector<STile>{ second }).value() };
+	std::vector<uint32_t> const               changed{ pBoth->FindUnshared(*pFirst) };
+	m_stream.Take(*pBoth);
+	m_stream.Take(*pFirst);
+
+	ASSERT_TRUE(m_stream.SetSource(std::make_shared<CFieldSource>(pFirst), *pFirst, 1u).has_value());
+	Look(Math::Vec2{ 0.0f, -300.0f }, 5.0f);
+	EXPECT_LT(m_stream.GetStats().numFamilies, 40u) << "of 85";
+
+	// As a step of undo has it: the nodes alone.
+	std::vector<SNodeAt> step;
+	std::ranges::transform(changed, std::back_inserter(step), [&pBoth](uint32_t const node) { return pBoth->GetNodeAt(node); });
+	m_stream.Take(*m_stream.GetField()->WithNodes(step));
+
+	EXPECT_TRUE(IsCutWell(*m_stream.GetField()));
+	EXPECT_TRUE(std::ranges::all_of(changed, [&](uint32_t const node) { return IsTheSame(m_stream.GetField()->GetNode(node), pBoth->GetNode(node)); }));
+	EXPECT_EQ(m_stream.GetEdited(), changed);
+}
+
+//////////////////////////////////////////////////////////////////////////
+// A tile of four times another's size meets it at a corner, far from where it is edited.
+// Negative controls: HasGroundRound that does not ask for it, where Edit read samples that are not there; WantForEdit that does not either, where the edit was refused for good.
+TEST_F(CTerrainStreamTest, AnEditGoesByATileOfAnyOtherSizeAtACorner)
+{
+	std::vector<STilePlace> places{ { .place = Math::IVec2{ 0 }, .level = 2u } };
+
+	for (int32_t i{ 0 }; i < 2; ++i)
+	{
+		places.emplace_back(Math::IVec2{ -1, i }, 1u);
+		places.emplace_back(Math::IVec2{ i, -1 }, 1u);
+	}
+
+	for (int32_t i{ 0 }; i < 4; ++i)
+	{
+		places.emplace_back(Math::IVec2{ -1 - i % 2, -1 - i / 2 }, 0u);
+	}
+
+	STerrainData const data{ MakeTerrain(GetHills, places) };
+	auto const         pAll{ MakeField(data) };
+	ASSERT_TRUE(m_stream.Initialize(std::make_shared<CFieldSource>(pAll), 1u, true).has_value());
+	m_user = m_stream.AddUser();
+
+	STerrainData             dabbed{ data };
+	SDab const               dab{ .centre = Math::IVec2{ 480 }, .radius = 6, .lift = 400 };
+	std::vector<STile> const tiles{ Apply(dabbed, dab) };
+	ASSERT_EQ(tiles.size(), 1u);
+
+	m_stream.WantFinest(m_user, std::array{ GetBoxAt(Math::Vec2{ dab.centre } * Spacing, 3.0f) });
+	Wait();
+	EXPECT_FALSE(m_stream.GetField()->Edit(std::vector<STile>{ tiles }).has_value());
+
+	m_stream.WantForEdit(m_user, std::array{ GetBoxAt(Math::Vec2{ dab.centre } * Spacing, 3.0f) });
+	Wait();
+	auto const edited{ m_stream.GetField()->Edit(std::vector<STile>{ tiles }) };
+	ASSERT_TRUE(edited.has_value()) << edited.error();
+
+	// All that is there but the tile at the corner with those beside it.
+	CHeightField index;
+	ASSERT_TRUE(index.Initialize(pAll->GetIndex()).has_value());
+	std::vector<SNodeAt> gone;
+
+	for (uint32_t const child : pAll->GetNode(pAll->FindNode(1u, Math::IVec2{ -1 })).children)
+	{
+		gone.emplace_back(index.GetNodeAt(child));
+	}
+
+	EXPECT_FALSE(m_stream.GetField()->WithNodes(gone)->Edit(std::vector<STile>{ tiles }).has_value());
+
+	auto const pWholeEdited{ pAll->Edit(std::vector<STile>{ tiles }).value() };
+	EXPECT_TRUE(std::ranges::all_of(pWholeEdited->FindUnshared(*pAll), [&](uint32_t const node) { return IsTheSame((*edited)->GetNode(node), pWholeEdited->GetNode(node)); }));
 }
 
 //////////////////////////////////////////////////////////////////////////

@@ -127,7 +127,11 @@ std::expected<std::vector<SNodeAt>, std::string> ReadNodes(ITerrainSource const&
 		{
 			std::expected<std::shared_ptr<SNode>, std::string> made{ index.MakeNode(indices[i], std::move((*samples)[i])) };
 
-			if (made.has_value())
+			if (made.has_value() && withFurthest && (*made)->pGaps != nullptr && ((*made)->pGaps->highest.empty() || (*made)->pGaps->lowest.empty()))
+			{
+				nodes = std::unexpected{ "it lacks what an edit of the ground goes by" };
+			}
+			else if (made.has_value())
 			{
 				nodes->emplace_back(indices[i], std::move(*made));
 			}
@@ -226,6 +230,20 @@ void CTerrainStream::Initialize(std::shared_ptr<CHeightField const> pField)
 {
 	m_pField = std::move(pField);
 	m_pBegun = m_pField;
+	m_families.resize(m_pField->GetNodes().size());
+
+	for (uint32_t i{ 0u }; i < m_families.size(); ++i)
+	{
+		m_stats.numBytes += GetNumBytes(m_pField->GetNode(i));
+
+		if (!m_pField->GetNode(i).isLeaf)
+		{
+			m_families[i].isThere = true;
+			m_present.emplace_back(i);
+		}
+	}
+
+	m_stats.numFamilies = static_cast<uint32_t>(m_present.size());
 }
 
 //////////////////////////////////////////////////////////////////////////
@@ -259,12 +277,8 @@ void CTerrainStream::Want(uint32_t const user, std::span<uint32_t const> const f
 {
 	std::vector<uint32_t>& wanted{ m_users.at(user) };
 	wanted.clear();
-
-	if (m_pShared != nullptr)
-	{
-		++m_mark;
-		std::ranges::for_each(families, [this, &wanted](uint32_t const family) { AddWithAllOver(family, wanted); });
-	}
+	++m_mark;
+	std::ranges::for_each(families, [this, &wanted](uint32_t const family) { AddWithAllOver(family, wanted); });
 }
 
 //////////////////////////////////////////////////////////////////////////
@@ -277,7 +291,29 @@ void CTerrainStream::WantFinest(uint32_t const user, std::span<Math::CAABB const
 void CTerrainStream::WantForEdit(uint32_t const user, std::span<Math::CAABB const> const boxes)
 {
 	// From wherever in a tile a box lies that is as far as Edit asks from the whole of it.
-	Want(user, FindFamiliesIn(boxes, CHeightField::NodesRoundAnEdit));
+	std::vector<uint32_t> families{ FindFamiliesIn(boxes, CHeightField::NodesRoundAnEdit) };
+
+	// And at a tile's corners others of any size meet it.
+	float const              rounding{ 0.25f * m_pField->GetSpacing() };
+	std::vector<Math::CAABB> tiles;
+
+	std::vector<uint32_t> over{ FindFamiliesIn(boxes, 0) };
+	over.emplace_back(InvalidIndex);
+
+	for (uint32_t const family : over)
+	{
+		for (uint32_t const node : FindFamily(*m_pField, family))
+		{
+			if (m_pField->GetNode(node).isLeaf && IsWithin(boxes, *m_pField, node, 0.0f))
+			{
+				Math::CAABB const box{ GetBox(*m_pField, node) };
+				tiles.emplace_back(box.min - rounding, box.max + rounding);
+			}
+		}
+	}
+
+	families.append_range(FindFamiliesIn(tiles, 0));
+	Want(user, families);
 }
 
 //////////////////////////////////////////////////////////////////////////
@@ -292,15 +328,14 @@ void CTerrainStream::Update()
 			m_families[family].wantedAt = m_update;
 		}
 
-		std::vector<SNodeAt> nodes;
-		TakeReads(nodes);
-		MakeRoom(nodes);
+		// One after the other: what has just come may be what goes.
+		std::vector<SNodeAt> come;
+		std::vector<SNodeAt> gone;
+		TakeReads(come);
+		Show(come);
+		MakeRoom(gone);
+		Show(gone);
 		StartReads();
-
-		if (!nodes.empty())
-		{
-			m_pField = m_pField->WithNodes(nodes);
-		}
 
 		m_stats.numFamilies = static_cast<uint32_t>(m_present.size());
 	}
@@ -313,6 +348,12 @@ bool CTerrainStream::HasAll(uint32_t const user) const
 }
 
 //////////////////////////////////////////////////////////////////////////
+bool CTerrainStream::WantsUnreadable(uint32_t const user) const
+{
+	return std::ranges::any_of(m_users.at(user), [this](uint32_t const family) { return m_families[family].isUnreadable; });
+}
+
+//////////////////////////////////////////////////////////////////////////
 void CTerrainStream::Take(CHeightField const& edited)
 {
 	std::vector<SNodeAt>        nodes;
@@ -321,11 +362,13 @@ void CTerrainStream::Take(CHeightField const& edited)
 	// What of it was read by somebody else, and never here.
 	auto const bring = [&](uint32_t const family)
 	{
-		m_families[family].isThere = true;
+		m_families[family].isThere      = true;
+		m_families[family].isUnreadable = false;
 		m_present.emplace_back(family);
 
 		for (uint32_t const node : FindFamily(edited, family))
 		{
+			TGE_ASSERT(HasSamples(edited.GetNode(node)), "ground comes with an edit that has not all of a family");
 			nodes.emplace_back(edited.GetNodeAt(node));
 			m_stats.numBytes += GetNumBytes(*nodes.back().pNode);
 		}
@@ -342,19 +385,16 @@ void CTerrainStream::Take(CHeightField const& edited)
 			m_stats.numBytes += GetNumBytes(*at.pNode) - GetNumBytes(m_pField->GetNode(index));
 		}
 
-		if (m_pShared != nullptr)
+		uint64_t const own{ GetSaved().GetNode(index).edition };
+		m_stats.numEdited += ((at.pNode->edition != own) ? 1u : 0u) - ((m_pField->GetNode(index).edition != own) ? 1u : 0u);
+
+		for (uint32_t family{ edited.GetNode(index).parent }; family != InvalidIndex; family = edited.GetNode(family).parent)
 		{
-			uint64_t const own{ m_pShared->pIndex->GetNode(index).edition };
-			m_stats.numEdited += ((at.pNode->edition != own) ? 1u : 0u) - ((m_pField->GetNode(index).edition != own) ? 1u : 0u);
+			m_families[family].isKept = true;
 
-			for (uint32_t family{ edited.GetNode(index).parent }; family != InvalidIndex; family = edited.GetNode(family).parent)
+			if (!m_families[family].isThere)
 			{
-				m_families[family].isKept = true;
-
-				if (!m_families[family].isThere)
-				{
-					bring(family);
-				}
+				bring(family);
 			}
 		}
 	}
@@ -365,12 +405,21 @@ void CTerrainStream::Take(CHeightField const& edited)
 //////////////////////////////////////////////////////////////////////////
 std::expected<void, std::string> CTerrainStream::SetSource(std::shared_ptr<ITerrainSource const> pSource, CHeightField const& saved, size_t const mostBytes)
 {
-	auto pIndex{ std::make_shared<CHeightField>() };
+	auto                             pIndex{ std::make_shared<CHeightField>() };
+	STerrainIndex const&             index{ pSource->GetIndex() };
+	std::expected<void, std::string> result;
 
-	return pIndex->Initialize(pSource->GetIndex(), saved).transform([&]
+	if (index.nodes == saved.GetIndex().nodes)
 	{
-		bool const wasWhole{ m_pShared == nullptr };
+		result = pIndex->Initialize(index, saved);
+	}
+	else
+	{
+		result = std::unexpected{ "it holds another ground" };
+	}
 
+	return result.transform([&]
+	{
 		// What is being read is asked for again, of the new one.
 		m_jobs.Wait();
 
@@ -380,37 +429,14 @@ std::expected<void, std::string> CTerrainStream::SetSource(std::shared_ptr<ITerr
 		m_pShared->pIndex   = std::move(pIndex);
 		m_mostBytes         = mostBytes;
 
-		m_families.resize(m_pField->GetNodes().size());
+		m_pBegun.reset();
 		m_stats.numBeingRead  = 0u;
 		m_stats.numUnreadable = 0u;
 
-		for (uint32_t i{ 0u }; i < m_families.size(); ++i)
+		for (SFamily& family : m_families)
 		{
-			m_families[i].isBeingRead  = false;
-			m_families[i].isUnreadable = false;
-
-			if (wasWhole && !m_pField->GetNode(i).isLeaf)
-			{
-				m_families[i].isThere = true;
-				m_present.emplace_back(i);
-			}
-		}
-
-		if (wasWhole)
-		{
-			m_stats.numBytes = 0u;
-			std::ranges::for_each(m_pField->GetNodes(), [this](SNode const& node) { m_stats.numBytes += GetNumBytes(node); });
-
-			// It may be edited since it was saved.
-			for (uint32_t const edited : m_pField->FindUnshared(*m_pBegun))
-			{
-				if (uint32_t const family{ m_pField->GetNode(edited).parent }; family != InvalidIndex)
-				{
-					m_families[family].isKept = true;
-				}
-			}
-
-			m_pBegun.reset();
+			family.isBeingRead  = false;
+			family.isUnreadable = false;
 		}
 
 		m_stats.numEdited = static_cast<uint32_t>(GetEdited().size());
@@ -420,7 +446,7 @@ std::expected<void, std::string> CTerrainStream::SetSource(std::shared_ptr<ITerr
 //////////////////////////////////////////////////////////////////////////
 std::vector<uint32_t> CTerrainStream::GetEdited() const
 {
-	return m_pField->FindUnshared((m_pShared != nullptr) ? *m_pShared->pIndex : *m_pBegun);
+	return m_pField->FindUnshared(GetSaved());
 }
 
 //////////////////////////////////////////////////////////////////////////
@@ -491,6 +517,35 @@ void CTerrainStream::AddWithAllOver(uint32_t const family, std::vector<uint32_t>
 }
 
 //////////////////////////////////////////////////////////////////////////
+// With all under it, which can never be drawn over it.
+void CTerrainStream::GiveUp(uint32_t const family)
+{
+	std::vector<uint32_t> open{ family };
+
+	while (!open.empty())
+	{
+		uint32_t const next{ open.back() };
+		open.pop_back();
+
+		if (!m_pField->GetNode(next).isLeaf)
+		{
+			m_families[next].isUnreadable = true;
+			m_early.erase(next);
+			open.append_range(FindFamily(*m_pField, next));
+		}
+	}
+}
+
+//////////////////////////////////////////////////////////////////////////
+void CTerrainStream::Show(std::span<SNodeAt const> const nodes)
+{
+	if (!nodes.empty())
+	{
+		m_pField = m_pField->WithNodes(nodes);
+	}
+}
+
+//////////////////////////////////////////////////////////////////////////
 void CTerrainStream::TakeReads(std::vector<SNodeAt>& outNodes)
 {
 	std::vector<SRead> reads;
@@ -508,11 +563,15 @@ void CTerrainStream::TakeReads(std::vector<SNodeAt>& outNodes)
 		if (read.nodes.has_value())
 		{
 			++m_stats.numReadEver;
-			m_early.emplace(read.family, std::move(*read.nodes));
+
+			if (!m_families[read.family].isUnreadable)
+			{
+				m_early.emplace(read.family, std::move(*read.nodes));
+			}
 		}
-		else
+		else if (!m_families[read.family].isThere)
 		{
-			m_families[read.family].isUnreadable = true;
+			GiveUp(read.family);
 			++m_stats.numUnreadable;
 			gLog.Error("A part of a terrain cannot be read, and stays coarser: {}", read.nodes.error());
 		}

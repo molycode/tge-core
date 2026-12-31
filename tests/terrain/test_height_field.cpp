@@ -589,7 +589,7 @@ TEST(HeightField, RefusesMoreNodesThanItMayHave)
 	constexpr int32_t Apart{ 2048 };
 	constexpr int32_t NumPerSide{ 105 };
 
-	STerrainIndex index{ .spacing = Spacing, .heightOffset = HeightOffset, .heightStep = HeightStep, .nodes = {} };
+	STerrainIndex index{ .spacing = Spacing, .heightOffset = HeightOffset, .heightStep = HeightStep, .nodes = {}, .contents = {} };
 
 	for (int32_t i{ 0 }; i < NumPerSide * NumPerSide; ++i)
 	{

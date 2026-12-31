@@ -38,6 +38,25 @@ TEST(JobGroupCancellation, UncancelledGroupRunsEveryJob)
 }
 
 //////////////////////////////////////////////////////////////////////////
+//////////////////////////////////////////////////////////////////////////
+// Negative control: a plain CJobGroup, whose job was left out with its maker's.
+TEST(JobGroupCancellation, AGroupOfItsOwnGoesOnThoughItsMakersIsCancelled)
+{
+	CJobGroup                  makers;
+	std::unique_ptr<CJobGroup> pOwn;
+	std::atomic<int>           ran{ 0 };
+
+	makers.SubmitJob([&pOwn]() { pOwn = std::make_unique<CJobGroup>(CJobGroup::SOfItsOwn{}); });
+	makers.Wait();
+	makers.Cancel();
+
+	pOwn->SubmitJob([&ran]() { ran.fetch_add(1, std::memory_order_relaxed); });
+	pOwn->Wait();
+
+	EXPECT_EQ(ran.load(), 1);
+}
+
+//////////////////////////////////////////////////////////////////////////
 TEST(JobGroupCancellation, CancelBeforeSubmitSkipsEveryJob)
 {
 	CJobGroup group;

@@ -36,6 +36,7 @@ public:
 	std::expected<void, std::string> Initialize(std::shared_ptr<ITerrainSource const> pSource, size_t mostBytes = DefaultMostBytes, bool isEdited = false);
 	// Of a ground that is all there.
 	void Initialize(std::shared_ptr<CHeightField const> pField);
+	// For good.
 	void Terminate();
 
 	std::shared_ptr<CHeightField const> const& GetField() const { return m_pField; }
@@ -56,12 +57,14 @@ public:
 	// Whether all that a user wants is there, but for what cannot be read.
 	bool HasAll(uint32_t user) const;
 
-	// Whether a family is one that the source could not say anything of.
-	bool IsUnreadable(uint32_t family) const { return !m_families.empty() && m_families[family].isUnreadable; }
+	// Whether a family is one that the source could not say anything of, or lies under such a one.
+	bool IsUnreadable(uint32_t const family) const { return m_families[family].isUnreadable; }
+	// Whether a user wants one of those: HasAll says nothing of them.
+	bool WantsUnreadable(uint32_t user) const;
 
 	// Makes an Edit of one of its fields the ground, or one from before an Edit: the nodes that are other ground than now. They stay from then on, so that it can be taken back.
 	void Take(CHeightField const& edited);
-	// The source is another from now on, which has the ground as `saved` does, one of its fields. Why not, where it does not; it is as before then.
+	// The source is another from now on, which has the very ground of `saved`, one of its fields. Why not, where it does not; it is as before then.
 	std::expected<void, std::string> SetSource(std::shared_ptr<ITerrainSource const> pSource, CHeightField const& saved, size_t mostBytes = DefaultMostBytes);
 	// The nodes that are other ground than the source's, or than it began with where all was there.
 	std::vector<uint32_t> GetEdited() const;
@@ -89,13 +92,16 @@ private:
 	static SRead ReadFamily(SShared const& shared, uint32_t family);
 
 	std::vector<uint32_t> FindFamiliesIn(std::span<Math::CAABB const> boxes, int32_t nodesRound) const;
+	CHeightField const& GetSaved() const { return (m_pShared != nullptr) ? *m_pShared->pIndex : *m_pBegun; }
 	bool IsNodeThere(uint32_t node) const;
 	bool IsMissing(uint32_t family) const;
 	bool MayGo(uint32_t family) const;
 	void AddWithAllOver(uint32_t family, std::vector<uint32_t>& outFamilies);
+	void GiveUp(uint32_t family);
 	void TakeReads(std::vector<SNodeAt>& outNodes);
 	void StartReads();
 	void MakeRoom(std::vector<SNodeAt>& outNodes);
+	void Show(std::span<SNodeAt const> nodes);
 
 	// Of the finer nodes under one.
 	struct SFamily final
@@ -120,7 +126,7 @@ private:
 	uint32_t                                  m_nextUser{ 1u };
 	size_t                                    m_mostBytes{ DefaultMostBytes };
 	STerrainStreamStats                       m_stats;
-	Threading::CJobGroup                      m_jobs;
+	Threading::CJobGroup                      m_jobs{ Threading::CJobGroup::SOfItsOwn{} };  // it is opened in a job, and outlives that
 };
 
 // One that is ended by the last who holds it. A stream of anybody else's is his to end, before it goes.

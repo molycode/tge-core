@@ -37,7 +37,7 @@ std::expected<std::vector<SNodeSamples>, std::string> CFieldSource::Read(uint32_
 	{
 		SNodeSamples& of{ samples->emplace_back(m_pField->GetSamples(node)) };
 
-		if (of.pGaps != nullptr && !withFurthest)
+		if (of.pGaps != nullptr && !(withFurthest && m_hasFurthest))
 		{
 			of.pGaps = std::make_shared<SLevelGaps>(SLevelGaps{ .over = of.pGaps->over, .under = of.pGaps->under, .highest = {}, .lowest = {} });
 		}

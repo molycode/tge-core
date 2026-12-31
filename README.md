@@ -579,7 +579,7 @@ uint32_t val = reader.Read<uint32_t>();
 
 What follows is newer: errors are `std::error_code`, compared with `std::errc`, paths are
 `std::filesystem::path`, nothing throws or logs, and it runs on Linux and Windows. Of all of `Tge::IO` the web
-has `GetUserFolder`, `ReadWholeFile`, `CFileReader`, `WriteFileAtomically`, `AppendToFile` and `GetFileStamp`, on the file
+has `GetUserFolder`, `ReadWholeFile`, `CFileReader`, `WriteFileAtomically`, `CFileAppender` and `GetFileStamp`, on the file
 system in the browser's memory.
 
 #### User folders — `<tge/io/get_user_folder.hpp>`
@@ -612,8 +612,11 @@ symlinked target stays linked, and on Linux and the web it keeps its mode. On Wi
 scanner or an indexer holds open with delete sharing; one held without it fails, and so does a read-only one. The
 replacement takes the folder's permissions there.
 
-For files of any size, `WriteFileAtomically` also takes a function that hands out the content in pieces, `CFileReader` (`<tge/io/file_reader.hpp>`) reads parts of a file from any number of threads, and
-`AppendToFile` (`<tge/io/append_to_file.hpp>`) puts a new end behind the bytes of a file that are to stay. It is not atomic: a crash may leave the new end torn, so the format has to tell where the last whole one is.
+For files of any size, `WriteFileAtomically` also takes a function that hands out the content in pieces, `CFileReader`
+(`<tge/io/file_reader.hpp>`) reads parts of a file from any number of threads, and `CFileAppender`
+(`<tge/io/file_appender.hpp>`) puts a new end behind the bytes of a file that are to stay. That is not atomic: a crash may
+leave the new end torn, so the format has to tell where the last whole one is. Two appenders never have the same file
+at once, in one program or in two.
 
 `GetFileStamp(path)` (`<tge/io/get_file_stamp.hpp>`) is another number once the file was written again, made of its write
 time and its size, and 0 where there is no file. Taken just before a file is read, it says later whether what was read is

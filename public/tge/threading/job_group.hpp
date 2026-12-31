@@ -17,6 +17,11 @@ public:
 	// Inherits cancellation from the job group whose job is running on the constructing thread (if any),
 	// so a nested group is cancelled together with its parent — no manual wiring at the bake site.
 	CJobGroup();
+	// One that goes on though the group whose job makes it is cancelled, as what outlives that job does.
+	struct SOfItsOwn final
+	{
+	};
+	explicit CJobGroup(SOfItsOwn) {}
 	~CJobGroup() = default;
 
 	void SubmitJob(std::unique_ptr<IJob> job, EJobPriority priority = EJobPriority::Normal);
