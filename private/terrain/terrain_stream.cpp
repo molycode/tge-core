@@ -1,0 +1,458 @@
+#include <tge/terrain/terrain_stream.hpp>
+#include <tge/assert.hpp>
+#include <tge/logging/loggers.hpp>
+#include <tge/math/functions.hpp>
+#include <tge/terrain/height_field.hpp>
+#include <tge/terrain/level_gaps.hpp>
+#include <tge/terrain/node.hpp>
+#include <tge/terrain/node_samples.hpp>
+#include <tge/terrain/terrain_index.hpp>
+#include <tge/terrain/terrain_source.hpp>
+#include <tge/threading/parallel_for.hpp>
+#include <algorithm>
+#include <functional>
+#include <iterator>
+#include <ranges>
+#include <tuple>
+#include <utility>
+
+namespace Tge::Terrain
+{
+namespace
+{
+// So many families are being read at a time at most: what matters most by now goes before what did when the camera was elsewhere.
+constexpr uint32_t MostReads{ 64u };
+
+// Over its room it goes back to this much of it, or something would go in every frame.
+constexpr size_t RoomEighths{ 7u };
+
+//////////////////////////////////////////////////////////////////////////
+size_t GetNumBytes(SNode const& node)
+{
+	auto const sizeOf = [](auto const& part) { return std::as_bytes(std::span{ part }).size(); };
+
+	size_t numBytes{ sizeOf(node.tile.heights) + sizeOf(node.tile.holes) + sizeOf(node.tile.kinds) + sizeOf(node.tile.painted) + sizeOf(node.normals) + sizeOf(node.givenEdges) };
+
+	if (node.pGaps != nullptr)
+	{
+		numBytes += sizeOf(node.pGaps->over) + sizeOf(node.pGaps->under) + sizeOf(node.pGaps->highest) + sizeOf(node.pGaps->lowest);
+	}
+
+	return numBytes;
+}
+
+//////////////////////////////////////////////////////////////////////////
+size_t GetNumBytes(std::span<SNodeAt const> const nodes)
+{
+	return std::ranges::fold_left(nodes, size_t{ 0u }, [](size_t const sum, SNodeAt const& at) { return sum + GetNumBytes(*at.pNode); });
+}
+
+//////////////////////////////////////////////////////////////////////////
+// The coarsest level's for InvalidIndex.
+std::vector<uint32_t> FindFamily(CHeightField const& field, uint32_t const family)
+{
+	std::vector<uint32_t> nodes;
+
+	if (family == InvalidIndex)
+	{
+		nodes.assign_range(std::views::iota(field.GetFirstRoot(), static_cast<uint32_t>(field.GetNodes().size())));
+	}
+	else
+	{
+		std::ranges::copy_if(field.GetNode(family).children, std::back_inserter(nodes), [](uint32_t const child) { return child != InvalidIndex; });
+	}
+
+	return nodes;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// index: the source's ground without samples.
+std::expected<std::vector<SNodeAt>, std::string> ReadNodes(ITerrainSource const& source, CHeightField const& index, uint32_t const family, bool const withFurthest)
+{
+	std::vector<uint32_t> const                      indices{ FindFamily(index, family) };
+	std::expected<std::vector<SNodeAt>, std::string> nodes;
+
+	std::expected<std::vector<SNodeSamples>, std::string> samples{ source.Read(family, withFurthest) };
+
+	if (samples.has_value() && samples->size() == indices.size())
+	{
+		for (size_t i{ 0u }; i < indices.size() && nodes.has_value(); ++i)
+		{
+			std::expected<std::shared_ptr<SNode>, std::string> made{ index.MakeNode(indices[i], std::move((*samples)[i])) };
+
+			if (made.has_value())
+			{
+				nodes->emplace_back(indices[i], std::move(*made));
+			}
+			else
+			{
+				nodes = std::unexpected{ std::move(made.error()) };
+			}
+		}
+	}
+	else
+	{
+		nodes = std::unexpected{ samples.has_value() ? std::format("{} nodes were read where there are {}", samples->size(), indices.size()) : std::move(samples.error()) };
+	}
+
+	return nodes;
+}
+} // namespace
+
+//////////////////////////////////////////////////////////////////////////
+std::expected<void, std::string> CTerrainStream::Initialize(std::shared_ptr<ITerrainSource const> pSource, size_t const mostBytes, bool const isEdited)
+{
+	auto                             pIndex{ std::make_shared<CHeightField>() };
+	std::expected<void, std::string> result{ pIndex->Initialize(pSource->GetIndex()) };
+
+	if (result.has_value())
+	{
+		std::expected<std::vector<SNodeAt>, std::string> const roots{ ReadNodes(*pSource, *pIndex, InvalidIndex, isEdited) };
+
+		if (roots.has_value())
+		{
+			m_pShared           = std::make_shared<SShared>();
+			m_pShared->pSource  = std::move(pSource);
+			m_pShared->isEdited = isEdited;
+			m_pField            = pIndex->WithNodes(*roots);
+			m_pShared->pIndex   = std::move(pIndex);
+			m_mostBytes         = mostBytes;
+			m_stats.numBytes    = GetNumBytes(*roots);
+			m_families.resize(m_pField->GetNodes().size());
+		}
+		else
+		{
+			result = std::unexpected{ roots.error() };
+		}
+	}
+
+	return result;
+}
+
+//////////////////////////////////////////////////////////////////////////
+void CTerrainStream::Initialize(std::shared_ptr<CHeightField const> pField)
+{
+	m_pField = std::move(pField);
+}
+
+//////////////////////////////////////////////////////////////////////////
+void CTerrainStream::Terminate()
+{
+	m_jobs.Cancel();
+	m_jobs.Wait();
+	m_pShared.reset();
+	m_pField.reset();
+	m_users.clear();
+	m_early.clear();
+}
+
+//////////////////////////////////////////////////////////////////////////
+uint32_t CTerrainStream::AddUser()
+{
+	m_users.emplace(m_nextUser, std::vector<uint32_t>{});
+
+	return m_nextUser++;
+}
+
+//////////////////////////////////////////////////////////////////////////
+void CTerrainStream::RemoveUser(uint32_t const user)
+{
+	m_users.erase(user);
+}
+
+//////////////////////////////////////////////////////////////////////////
+void CTerrainStream::Want(uint32_t const user, std::span<uint32_t const> const families)
+{
+	std::vector<uint32_t>& wanted{ m_users.at(user) };
+	wanted.clear();
+
+	if (m_pShared != nullptr)
+	{
+		++m_mark;
+		std::ranges::for_each(families, [this, &wanted](uint32_t const family) { AddWithAllOver(family, wanted); });
+	}
+}
+
+//////////////////////////////////////////////////////////////////////////
+void CTerrainStream::WantFinest(uint32_t const user, std::span<Math::CAABB const> const boxes)
+{
+	std::vector<uint32_t> families;
+	std::vector<uint32_t> open{ FindFamily(*m_pField, InvalidIndex) };
+
+	for (size_t next{ 0u }; next < open.size() && !boxes.empty() && m_pShared != nullptr; ++next)
+	{
+		SNode const&     node{ m_pField->GetNode(open[next]) };
+		float const      width{ m_pField->GetSpacing() * static_cast<float>(QuadsPerTile << node.tile.level) };
+		Math::Vec2 const least{ Math::Vec2{ node.tile.place } * width };
+
+		bool const isWithin{ std::ranges::any_of(boxes, [&least, width](Math::CAABB const& box)
+		{
+			return box.min.x <= least.x + width && box.max.x >= least.x && box.min.z <= least.y + width && box.max.z >= least.y;
+		}) };
+
+		if (isWithin && !node.isLeaf)
+		{
+			families.emplace_back(open[next]);
+			open.append_range(FindFamily(*m_pField, families.back()));
+		}
+	}
+
+	Want(user, families);
+}
+
+//////////////////////////////////////////////////////////////////////////
+void CTerrainStream::Update()
+{
+	if (m_pShared != nullptr)
+	{
+		++m_update;
+
+		for (uint32_t const family : m_users | std::views::values | std::views::join)
+		{
+			m_families[family].wantedAt = m_update;
+		}
+
+		std::vector<SNodeAt> nodes;
+		TakeReads(nodes);
+		MakeRoom(nodes);
+		StartReads();
+
+		if (!nodes.empty())
+		{
+			m_pField = m_pField->WithNodes(nodes);
+		}
+
+		m_stats.numFamilies = static_cast<uint32_t>(m_present.size());
+	}
+}
+
+//////////////////////////////////////////////////////////////////////////
+bool CTerrainStream::HasAll(uint32_t const user) const
+{
+	return std::ranges::none_of(m_users.at(user), [this](uint32_t const family) { return IsMissing(family); });
+}
+
+//////////////////////////////////////////////////////////////////////////
+void CTerrainStream::Take(CHeightField const& edited)
+{
+	std::vector<SNodeAt> nodes;
+
+	for (uint32_t const index : m_pField->FindUnshared(edited))
+	{
+		nodes.emplace_back(edited.GetNodeAt(index));
+		TGE_ASSERT(HasSamples(*nodes.back().pNode) && HasSamples(m_pField->GetNode(index)), "ground was edited that is not there");
+		m_stats.numBytes += GetNumBytes(*nodes.back().pNode) - GetNumBytes(m_pField->GetNode(index));
+
+		if (m_pShared != nullptr)
+		{
+			uint64_t const own{ m_pShared->pIndex->GetNode(index).edition };
+			m_stats.numEdited += ((nodes.back().pNode->edition != own) ? 1u : 0u) - ((m_pField->GetNode(index).edition != own) ? 1u : 0u);
+		}
+	}
+
+	m_pField = m_pField->WithNodes(nodes);
+}
+
+//////////////////////////////////////////////////////////////////////////
+CTerrainStream::SRead CTerrainStream::ReadFamily(SShared const& shared, uint32_t const family)
+{
+	return SRead{ .family = family, .nodes = ReadNodes(*shared.pSource, *shared.pIndex, family, shared.isEdited) };
+}
+
+//////////////////////////////////////////////////////////////////////////
+bool CTerrainStream::IsNodeThere(uint32_t const node) const
+{
+	uint32_t const over{ m_pField->GetNode(node).parent };
+
+	return over == InvalidIndex || m_families[over].isThere;
+}
+
+//////////////////////////////////////////////////////////////////////////
+bool CTerrainStream::IsMissing(uint32_t const family) const
+{
+	return !m_families[family].isThere && !m_families[family].isUnreadable;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Not while it is wanted, or ground that is only here.
+bool CTerrainStream::MayGo(uint32_t const family) const
+{
+	return m_families[family].wantedAt != m_update && std::ranges::all_of(FindFamily(*m_pField, family), [this](uint32_t const node)
+	{
+		return m_pField->GetNode(node).edition == m_pShared->pIndex->GetNode(node).edition;
+	});
+}
+
+//////////////////////////////////////////////////////////////////////////
+void CTerrainStream::AddWithAllOver(uint32_t const family, std::vector<uint32_t>& outFamilies)
+{
+	size_t const first{ outFamilies.size() };
+
+	for (uint32_t over{ family }; over != InvalidIndex && m_families[over].mark != m_mark; over = m_pField->GetNode(over).parent)
+	{
+		if (!m_pField->GetNode(over).isLeaf)
+		{
+			outFamilies.emplace_back(over);
+		}
+
+		m_families[over].mark = m_mark;
+	}
+
+	std::ranges::reverse(std::span{ outFamilies }.subspan(first));
+}
+
+//////////////////////////////////////////////////////////////////////////
+void CTerrainStream::TakeReads(std::vector<SNodeAt>& outNodes)
+{
+	std::vector<SRead> reads;
+
+	{
+		std::lock_guard const lock{ m_pShared->mutex };
+		reads.swap(m_pShared->reads);
+	}
+
+	for (SRead& read : reads)
+	{
+		m_families[read.family].isBeingRead = false;
+		--m_stats.numBeingRead;
+
+		if (read.nodes.has_value())
+		{
+			++m_stats.numReadEver;
+			m_early.emplace(read.family, std::move(*read.nodes));
+		}
+		else
+		{
+			m_families[read.family].isUnreadable = true;
+			++m_stats.numUnreadable;
+			gLog.Error("A part of a terrain cannot be read, and stays coarser: {}", read.nodes.error());
+		}
+	}
+
+	// A coarser level's nodes come after the finer ones', so backwards each is met before what lies under it.
+	for (auto next{ m_early.end() }; next != m_early.begin();)
+	{
+		--next;
+		auto& [family, nodes]{ *next };
+		bool const isDone{ IsNodeThere(family) };
+
+		if (isDone)
+		{
+			m_families[family].isThere = true;
+			m_present.emplace_back(family);
+			m_stats.numBytes += GetNumBytes(nodes);
+			std::ranges::move(nodes, std::back_inserter(outNodes));
+		}
+
+		if (isDone || m_families[family].wantedAt != m_update)
+		{
+			next = m_early.erase(next);
+		}
+	}
+}
+
+//////////////////////////////////////////////////////////////////////////
+void CTerrainStream::StartReads()
+{
+	size_t mostWanted{ 0u };
+	m_stats.numLeft = 0u;
+
+	for (std::vector<uint32_t> const& families : m_users | std::views::values)
+	{
+		mostWanted = Math::Max(mostWanted, families.size());
+	}
+
+	// By turns, so that no user waits for all that another wants.
+	for (size_t i{ 0u }; i < mostWanted; ++i)
+	{
+		for (std::vector<uint32_t> const& families : m_users | std::views::values)
+		{
+			if (i < families.size() && IsMissing(families[i]))
+			{
+				uint32_t const family{ families[i] };
+				++m_stats.numLeft;
+
+				if (!m_families[family].isBeingRead && !m_early.contains(family) && m_stats.numBeingRead < MostReads)
+				{
+					m_families[family].isBeingRead = true;
+					++m_stats.numBeingRead;
+
+					m_jobs.SubmitJob([pShared = m_pShared, family]()
+					{
+						SRead read{ ReadFamily(*pShared, family) };
+
+						std::lock_guard const lock{ pShared->mutex };
+						pShared->reads.emplace_back(std::move(read));
+					});
+				}
+			}
+		}
+	}
+}
+
+//////////////////////////////////////////////////////////////////////////
+void CTerrainStream::MakeRoom(std::vector<SNodeAt>& outNodes)
+{
+	if (m_stats.numBytes > m_mostBytes)
+	{
+		// What lies over a family was wanted whenever that was, is an edit's if that is, and comes after it in the field: so it goes later.
+		std::ranges::sort(m_present, {}, [this](uint32_t const family) { return std::pair{ m_families[family].wantedAt, family }; });
+
+		for (uint32_t const family : m_present)
+		{
+			if (m_stats.numBytes <= m_mostBytes / 8u * RoomEighths || m_families[family].wantedAt == m_update)
+			{
+				break;
+			}
+
+			if (MayGo(family))
+			{
+				for (uint32_t const node : FindFamily(*m_pField, family))
+				{
+					TGE_ASSERT(!m_families[node].isThere, "ground goes before the finer ground under it");
+					m_stats.numBytes -= GetNumBytes(m_pField->GetNode(node));
+					outNodes.emplace_back(m_pShared->pIndex->GetNodeAt(node));
+				}
+
+				m_families[family].isThere = false;
+			}
+		}
+
+		std::erase_if(m_present, [this](uint32_t const family) { return !m_families[family].isThere; });
+	}
+}
+
+//////////////////////////////////////////////////////////////////////////
+std::expected<std::shared_ptr<CHeightField const>, std::string> ReadWholeGround(ITerrainSource const& source, bool const withFurthest)
+{
+	CHeightField                                                    index;
+	std::expected<std::shared_ptr<CHeightField const>, std::string> result;
+	std::expected<void, std::string>                                known{ index.Initialize(source.GetIndex()) };
+
+	if (known.has_value())
+	{
+		std::vector<uint32_t> families{ InvalidIndex };
+		std::ranges::copy_if(std::views::iota(0u, static_cast<uint32_t>(index.GetNodes().size())), std::back_inserter(families), [&index](uint32_t const node) { return !index.GetNode(node).isLeaf; });
+
+		std::vector<std::expected<std::vector<SNodeAt>, std::string>> read(families.size(), std::unexpected{ "the job that reads it was called off" });
+		Threading::ParallelFor(0u, static_cast<uint32_t>(families.size()), [&](uint32_t const i) { read[i] = ReadNodes(source, index, families[i], withFurthest); }, 1u);
+
+		auto const           failed{ std::ranges::find_if(read, [](auto const& nodes) { return !nodes.has_value(); }) };
+		std::vector<SNodeAt> all;
+		all.reserve(index.GetNodes().size());
+
+		for (auto& nodes : read)
+		{
+			std::ranges::move(nodes.value_or(std::vector<SNodeAt>{}), std::back_inserter(all));
+		}
+
+		result = (failed == read.end()) ? decltype(result){ index.WithNodes(all) } : std::unexpected{ failed->error() };
+	}
+	else
+	{
+		result = std::unexpected{ std::move(known.error()) };
+	}
+
+	return result;
+}
+} // namespace Tge::Terrain

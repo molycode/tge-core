@@ -21,8 +21,8 @@ constexpr uint32_t HoleWordsPerTile{ HoleWordsPerRow * QuadsPerTile };
 // A bit a sample.
 constexpr uint32_t PaintedWordsPerTile{ (SamplesPerTile + 31u) / 32u };
 
-// As many as a renderer names in 15 bits of a word: some 9.7 km at half a metre, with the coarser levels.
-constexpr uint32_t MaxNodes{ 32'768u };
+// Some 19 km at half a metre, with the coarser levels: what is known of them without their samples stays in memory.
+constexpr uint32_t MaxNodes{ 131'072u };
 
 // The most a level has where no further one is made of it: two tiles on either side of the origin never lie under one.
 constexpr uint32_t MaxCoarsestNodes{ 4u };

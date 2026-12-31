@@ -14,10 +14,12 @@ namespace Tge::Terrain
 {
 struct SLevelGaps;
 
-// A tile of the terrain's file, or one made of every second sample of the four beneath it.
+// A tile of the terrain's file, or one made of every second sample of the four beneath it. Without its samples (HasSamples) it says of itself its place, its bounds, its error
+// and its links, and no more.
 struct SNode final
 {
 	STile                              tile;      // where one beneath it is missing, so are its quads
+	uint64_t                           edition{ 0u };  // the same number is the same ground, whichever field has it and whether or not its samples are there
 	std::vector<SPackedNormal>         normals;   // SamplesPerTile
 	std::array<SPatch, PatchesPerTile> patches{}; // a row along x after the other
 	std::array<uint32_t, 4>            children{ InvalidIndex, InvalidIndex, InvalidIndex, InvalidIndex };  // a row along x after the other
@@ -30,4 +32,6 @@ struct SNode final
 	bool                               isLeaf{ false };
 	std::shared_ptr<SLevelGaps const>  pGaps;                  // to the finer levels' ground; none for a leaf
 };
+
+inline bool HasSamples(SNode const& node) { return !node.tile.heights.empty(); }
 } // namespace Tge::Terrain

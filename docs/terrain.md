@@ -6,7 +6,9 @@ height never disagree by more than a coarser level's error.
 | | |
 |---|---|
 | `STerrainData`, `STile` | what a file has: a scale, and tiles of 129x129 heights of 16 bits, of any size |
-| `CHeightField` | the ground made of it: coarser levels over the tiles, normals, boxes, holes; `GetHeight`, `Raycast` and `Edit` |
+| `CHeightField` | the ground made of it: coarser levels over the tiles, normals, boxes, holes; `FindHeight`, `Raycast` and `Edit` |
+| `CTerrainStream` | a ground of which main memory has what its users ask for; `ITerrainSource` says where the rest lies |
+| `STerrainIndex`, `SNodeSamples` | what is known of a ground without its samples, and all that one node's samples say |
 | `SNode` | a tile, or one made of every second sample of the four beneath it |
 | `SPatch` | 32x32 quads of a node: what a renderer culls and draws at once, with the kinds of all the ground under it |
 | `SLevelGaps` | how far the finer levels' ground lies over and under a node's, quad by quad |
@@ -26,8 +28,8 @@ height never disagree by more than a coarser level's error.
   a finer edge that is drawn as its parent's (`SNode::coarserSides`).
 - **Samples that two tiles share are the same**, their kinds of ground too, wherever both have a quad at them. A sample that no quad of its tile touches says nothing: it may be
   anything, in each of the tiles that share it.
-- At most 32,768 tiles with the coarser levels (`MaxNodes`), as many as the 15 bits name that the renderer's shadow has for one: 9.7 km a side at half a metre take 30,880, 19 km
-  at a metre as many. `CountNodes` says beforehand what a rectangle of tiles comes to, its coarser levels and those of them with holes among it. All of a ground is held at once: nothing is streamed.
+- At most 131,072 tiles with the coarser levels (`MaxNodes`): 9.7 km a side at half a metre take 30,880, 19 km some 122,000. What is known of each without its samples stays in memory, half a KiB. `CountNodes` says
+  beforehand what a rectangle of tiles comes to, its coarser levels and those of them with holes among it.
 
 ## Made of it at load
 
@@ -53,10 +55,22 @@ On all cores, and the same bit for bit whatever their number; in a job that is c
 A field never changes once it is made. `Edit` makes another of it with some of its tiles replaced, and the two **share every node that stays as it is** (`SharesNode`).
 
 - **It is the field that `Initialize` would make of all the tiles, bit for bit**, so nothing depends on how a ground came about. The new nodes are the tiles, all those over them, a neighbour whose normals at the shared edge go by a changed sample, and a finer tile beside a coarser one that changed.
-- **What has changed is a comparison of pointers** (`FindUnshared`), chunk by chunk of 256 nodes, so that it costs little however large the ground is; how it is cut into tiles, all fields made of one share (`HasSameTiles`). For whoever draws it, and **an undo step is the field from before**: it keeps the replaced nodes and no more. Another thread may go on reading the old one.
+- **What has changed is a comparison of numbers** (`SNode::edition`, `FindUnshared`), chunk by chunk of 256 nodes, so that it costs little however large the ground is: an edit gives its nodes one that no other ground has, and it goes with the node into whichever field has it; how it is cut into tiles, all fields made of one share (`HasSameTiles`). For whoever draws it, and **an undo step is the field from before**: it keeps the replaced nodes and no more. Another thread may go on reading the old one.
 - Samples that tiles share have to agree, as at load: whoever changes one at an edge hands in every tile that has it. The tiles stay the ones they are, of the same places and sizes.
 - `GetTile` gives a tile as it was before its edge beside a coarser one was straightened, and `GetData` all of them, for a file.
 - A change within one tile takes 0.9 ms on 2,000 nodes and 1.1 on 30,880, gcc -O3.
+
+## Ground that is not all there
+
+A field may have nodes without samples (`HasSamples`): it knows their places, bounds and errors, and the finest nodes that do have samples answer for them. **The finer nodes under one are there all four or not at all, and never without the one over them**,
+so nothing has to ask for a hole. `FindHeight` and `Raycast` say how far off the finest ground may be (`error`, 0 where it is that): whoever needs it exactly has to ask for it first.
+
+`CTerrainStream` keeps such a field for its users. Each says which families it wants (`Want`), or where it needs the finest ground (`WantFinest`: a body that lies on it, a brush); they are read by jobs, 64 at a time and by turns, and `Update` puts what has come into the next field,
+once a frame. What is wanted by nobody stays until its room is needed, 256 MiB unless another is given, and goes the longest unwanted first. What is wanted is there even where that is more.
+
+- **A node made of its samples again is the one it was, bit for bit** (`GetSamples`, `MakeNode`): the normals are worked out, of the heights and one more row round them; the gaps and the kinds of all finer ground have to be kept with it, as they go by ground that is not there.
+- **Edited ground stays** (`Take`), as it is nowhere else, until it is the source's again by an undo. An edit needs the ground there round what it changes, up to the coarsest level, and all of the gaps (`isEdited`).
+- What cannot be read is told of once, and stays coarser.
 
 ## Kinds of ground
 

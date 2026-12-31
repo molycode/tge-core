@@ -80,21 +80,21 @@ TEST(LevelGaps, TheFinestGroundLiesNoFurtherOffThanTheySay)
 			{
 				Math::DVec2 const          at{ Math::DVec2{ within(random), within(random) } * static_cast<double>(QuadsPerTile) };
 				Math::DVec2 const          place{ (Math::DVec2{ node.tile.place } * static_cast<double>(QuadsPerTile) + at) * quad };
-				std::optional<float> const finest{ field.GetHeight(Math::Vec2{ place }) };
+				std::optional<SGroundHeight> const finest{ field.FindHeight(Math::Vec2{ place }) };
 				Math::UVec2 const          of{ glm::min(Math::UVec2{ at }, Math::UVec2{ QuadsPerTile - 1u }) };
 				size_t const               index{ size_t{ of.y } * QuadsPerTile + of.x };
 
 				if (finest.has_value() && !IsHole(node.tile, of.x, of.y))
 				{
-					double const over{ static_cast<double>(*finest) - GetOwnHeight(field, node, place) };
+					double const over{ static_cast<double>(finest->height) - GetOwnHeight(field, node, place) };
 					double const spareOver{ 0.5 * step * static_cast<double>(GetHalfSteps(node.pGaps->over[index])) - over };
 					double const spareUnder{ 0.5 * step * static_cast<double>(GetHalfSteps(node.pGaps->under[index])) + over };
 
 					closestOver  = std::min(closestOver, spareOver);
 					closestUnder = std::min(closestUnder, spareUnder);
 
-					ASSERT_GE(*finest, field.GetHeightOf(node.pGaps->lowest[index]) - 1.0e-3f);
-					ASSERT_LE(*finest, field.GetHeightOf(node.pGaps->highest[index]) + 1.0e-3f);
+					ASSERT_GE(finest->height, field.GetHeightOf(node.pGaps->lowest[index]) - 1.0e-3f);
+					ASSERT_LE(finest->height, field.GetHeightOf(node.pGaps->highest[index]) + 1.0e-3f);
 				}
 			}
 		}

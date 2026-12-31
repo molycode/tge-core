@@ -10,13 +10,16 @@
 #include <tge/terrain/holes.hpp>
 #include <tge/terrain/kinds.hpp>
 #include <tge/terrain/level_gaps.hpp>
+#include <tge/terrain/node_samples.hpp>
 #include <tge/terrain/side.hpp>
 #include <tge/terrain/terrain_data.hpp>
+#include <tge/terrain/terrain_index.hpp>
 #include <tge/threading/job_group.hpp>
 #include <tge/threading/parallel_for.hpp>
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <compare>
 #include <format>
@@ -44,6 +47,9 @@ constexpr int64_t MaxSteps{ 1 << 24 };
 
 // What a node's work takes makes up for handing it to a thread from some four on.
 constexpr uint32_t NodesPerJob{ 4u };
+
+// Of SNode, over all fields there are.
+std::atomic<uint64_t> gNumEditions{ 0u };
 
 constexpr std::string_view CalledOff{ "the job that makes it was called off" };
 
@@ -295,6 +301,95 @@ void FillHoles(STile& tile)
 	});
 }
 
+// slopeOfStep: by how much the ground rises a metre where one sample is a step of the heights over the next.
+//////////////////////////////////////////////////////////////////////////
+void MakeNormals(SNode& node, SNodeRing const& ring, float const slopeOfStep)
+{
+	// The tile's samples and one more each way, its neighbours'. Not a number where there is no ground, and no slope is taken from there.
+	constexpr uint32_t Width{ SamplesPerSide + 2u };
+	std::vector<float> heights(size_t{ Width } * Width, std::numeric_limits<float>::quiet_NaN());
+
+	std::vector<uint8_t> const hasGround{ FindGround(node.tile) };
+
+	for (uint32_t z{ 0u }; z < SamplesPerSide; ++z)
+	{
+		uint16_t const* const pHeights{ node.tile.heights.data() + size_t{ z } * SamplesPerSide };
+		uint8_t const* const  pGround{ hasGround.data() + size_t{ z } * SamplesPerSide };
+		float* const          pRow{ heights.data() + size_t{ z + 1u } * Width + 1u };
+
+		for (uint32_t x{ 0u }; x < SamplesPerSide; ++x)
+		{
+			pRow[x] = (pGround[x] != 0u) ? static_cast<float>(pHeights[x]) : std::numeric_limits<float>::quiet_NaN();
+		}
+	}
+
+	for (uint32_t i{ 0u }; i < node.givenEdges.size(); ++i)
+	{
+		Math::UVec2 const sample{ GetAlong(static_cast<ESide>(i / SamplesPerSide), i % SamplesPerSide, QuadsPerTile) };
+
+		if (hasGround[sample.y * SamplesPerSide + sample.x] != 0u)
+		{
+			heights[(sample.y + 1u) * Width + sample.x + 1u] = static_cast<float>(node.givenEdges[i]);
+		}
+	}
+
+	for (uint32_t i{ 0u }; i < SNodeRing::NumSamples; ++i)
+	{
+		uint32_t const                          along{ i % SamplesPerSide };
+		std::array<uint32_t, NumSides> const    places{ (along + 1u) * Width, (along + 1u) * Width + Width - 1u, along + 1u, (Width - 1u) * Width + along + 1u };
+
+		if ((ring.hasGround[i / 32u] & (1u << (i % 32u))) != 0u)
+		{
+			heights[places[i / SamplesPerSide]] = static_cast<float>(ring.heights[i]);
+		}
+	}
+
+	// Over the two quads on either side, or the one that is there; without a branch, so that several samples are worked out at once.
+	auto const findRise = [](float const least, float const middle, float const most)
+	{
+		float const from{ std::isnan(least) ? middle : least };
+		float const to{ std::isnan(most) ? middle : most };
+		float const share{ (std::isnan(least) || std::isnan(most)) ? 1.0f : 0.5f };
+
+		return std::isnan(middle) ? 0.0f : share * (to - from);
+	};
+
+	auto const pack = [](float const part)
+	{
+		constexpr float Whole{ static_cast<float>(std::numeric_limits<int8_t>::max()) };
+
+		return static_cast<int8_t>(static_cast<int32_t>(part * Whole + std::copysign(0.5f, part)));
+	};
+
+	node.normals.resize(SamplesPerTile);
+
+	for (uint32_t row{ 0u }; row < SamplesPerSide; ++row)
+	{
+		float const* const   pBelow{ heights.data() + size_t{ row } * Width + 1u };
+		float const* const   pRow{ pBelow + Width };
+		float const* const   pAbove{ pRow + Width };
+		SPackedNormal* const pNormals{ node.normals.data() + size_t{ row } * SamplesPerSide };
+
+		for (uint32_t x{ 0u }; x < SamplesPerSide; ++x)
+		{
+			float const riseX{ slopeOfStep * findRise(pRow[static_cast<int32_t>(x) - 1], pRow[x], pRow[x + 1u]) };
+			float const riseZ{ slopeOfStep * findRise(pBelow[x], pRow[x], pAbove[x]) };
+			float const scale{ -1.0f / std::sqrt(riseX * riseX + 1.0f + riseZ * riseZ) };
+
+			pNormals[x] = SPackedNormal{ .x = pack(riseX * scale), .z = pack(riseZ * scale) };
+		}
+	}
+
+	// A coarser level's ground closes small holes, and is shaded by these samples.
+	SpreadOverHoles(node.tile, [&node](uint32_t const from, uint32_t const to) { node.normals[to] = node.normals[from]; });
+}
+
+//////////////////////////////////////////////////////////////////////////
+std::string DescribeScale(float const spacing, float const heightOffset, float const heightStep)
+{
+	return std::format("{} m between samples and {} m between heights from {} m on are no scale", spacing, heightStep, heightOffset);
+}
+
 // False where the job that this is asked in was cancelled, and any of them may have been left out.
 //////////////////////////////////////////////////////////////////////////
 bool ForEach(std::span<uint32_t const> const nodes, auto const& work)
@@ -541,21 +636,11 @@ std::expected<void, std::string> CHeightField::Initialize(STerrainData&& data)
 
 	std::vector<std::shared_ptr<SNode>> given;
 
-	m_nodes        = {};
-	m_pLayout      = nullptr;
-	m_numLevels    = 0u;
-	m_spacing      = data.spacing;
-	m_heightOffset = data.heightOffset;
-	m_heightStep   = data.heightStep;
-
-	// What a float still tells apart, and a slope that has a normal.
-	bool const hasScale{ m_spacing >= MinSpacing && m_spacing <= MaxSpacing && Math::Abs(m_heightOffset) <= MaxHeight && m_heightStep > 0.0f
-		                 && m_heightStep * static_cast<float>(std::numeric_limits<uint16_t>::max()) <= MaxHeight };
-
-	if (hasScale)
+	if (TakeScale(data.spacing, data.heightOffset, data.heightStep))
 	{
-		result = AddTiles(data.tiles, given)
-		             .and_then([this, &given] { return AddParents(std::move(given)); })
+		result = AddTiles(data.tiles, true, given)
+		             .and_then([this, &given] { return MakeTree(std::move(given)); })
+		             .and_then([this] { return FillParents(); })
 		             .and_then([this] { return CheckSizes(); })
 		             .and_then([this]
 		             {
@@ -574,7 +659,7 @@ std::expected<void, std::string> CHeightField::Initialize(STerrainData&& data)
 	}
 	else
 	{
-		result = std::unexpected{ std::format("{} m between samples and {} m between heights from {} m on are no scale", m_spacing, m_heightStep, m_heightOffset) };
+		result = std::unexpected{ DescribeScale(data.spacing, data.heightOffset, data.heightStep) };
 	}
 
 	if (result.has_value())
@@ -606,16 +691,109 @@ std::expected<void, std::string> CHeightField::Initialize(STerrainData&& data)
 	if (!result.has_value())
 	{
 		// Refused, it is no ground, and not half of one.
-		m_nodes     = {};
-		m_pLayout   = nullptr;
-		m_numLevels = 0u;
+		Clear();
 	}
 
 	return result;
 }
 
 //////////////////////////////////////////////////////////////////////////
-std::expected<void, std::string> CHeightField::AddTiles(std::vector<STile>& tiles, std::vector<std::shared_ptr<SNode>>& outNodes) const
+std::expected<void, std::string> CHeightField::Initialize(STerrainIndex const& index)
+{
+	std::expected<void, std::string>    result;
+	std::vector<std::shared_ptr<SNode>> given;
+	std::vector<STile>                  tiles;
+
+	for (STerrainIndex::SEntry const& entry : index.nodes)
+	{
+		if (entry.isLeaf)
+		{
+			STile& tile{ tiles.emplace_back() };
+			tile.place = entry.place;
+			tile.level = entry.level;
+		}
+	}
+
+	if (TakeScale(index.spacing, index.heightOffset, index.heightStep))
+	{
+		result = AddTiles(tiles, false, given)
+		             .and_then([this, &given] { return MakeTree(std::move(given)); })
+		             .and_then([this] { return CheckSizes(); });
+	}
+	else
+	{
+		result = std::unexpected{ DescribeScale(index.spacing, index.heightOffset, index.heightStep) };
+	}
+
+	auto const isEntry = [this, &index](uint32_t const i)
+	{
+		STerrainIndex::SEntry const& entry{ index.nodes[i] };
+		SNode const&                 node{ *m_nodes[i] };
+
+		return entry.place == node.tile.place && entry.level == node.tile.level && entry.isLeaf == node.isLeaf && entry.error >= 0.0f && Math::IsFinite(entry.error);
+	};
+
+	if (result.has_value() && (m_nodes.size() != index.nodes.size() || !std::ranges::all_of(std::views::iota(0u, m_nodes.size()), isEntry)))
+	{
+		result = std::unexpected{ "its nodes are not those that its tiles make" };
+	}
+
+	if (result.has_value())
+	{
+		for (uint32_t i{ 0u }; i < m_nodes.size(); ++i)
+		{
+			m_nodes[i]->lowest  = index.nodes[i].lowest;
+			m_nodes[i]->highest = index.nodes[i].highest;
+			m_nodes[i]->error   = index.nodes[i].error;
+		}
+
+		FindBounds();
+	}
+	else
+	{
+		Clear();
+	}
+
+	return result;
+}
+
+//////////////////////////////////////////////////////////////////////////
+STerrainIndex CHeightField::GetIndex() const
+{
+	STerrainIndex index{ .spacing = m_spacing, .heightOffset = m_heightOffset, .heightStep = m_heightStep, .nodes = {} };
+	index.nodes.reserve(m_nodes.size());
+
+	for (SNode const& node : GetNodes())
+	{
+		index.nodes.emplace_back(node.tile.place, node.tile.level, node.isLeaf, node.lowest, node.highest, node.error);
+	}
+
+	return index;
+}
+
+//////////////////////////////////////////////////////////////////////////
+bool CHeightField::TakeScale(float const spacing, float const heightOffset, float const heightStep)
+{
+	m_spacing      = spacing;
+	m_heightOffset = heightOffset;
+	m_heightStep   = heightStep;
+
+	// What a float still tells apart, and a slope that has a normal.
+	return m_spacing >= MinSpacing && m_spacing <= MaxSpacing && Math::Abs(m_heightOffset) <= MaxHeight && m_heightStep > 0.0f
+	    && m_heightStep * static_cast<float>(std::numeric_limits<uint16_t>::max()) <= MaxHeight;
+}
+
+//////////////////////////////////////////////////////////////////////////
+void CHeightField::Clear()
+{
+	m_nodes     = {};
+	m_pLayout   = nullptr;
+	m_numLevels = 0u;
+	m_bounds    = {};
+}
+
+//////////////////////////////////////////////////////////////////////////
+std::expected<void, std::string> CHeightField::AddTiles(std::vector<STile>& tiles, bool const hasSamples, std::vector<std::shared_ptr<SNode>>& outNodes)
 {
 	std::expected<void, std::string> result;
 
@@ -628,7 +806,7 @@ std::expected<void, std::string> CHeightField::AddTiles(std::vector<STile>& tile
 
 	for (STile& tile : tiles)
 	{
-		bool const isWhole{ IsWhole(tile) };
+		bool const isWhole{ !hasSamples || IsWhole(tile) };
 		bool const isNear{ tile.level <= MaxLevel
 			               && std::ranges::all_of(std::array{ tile.place.x, tile.place.y }, [level = tile.level](int32_t const place)
 			               {
@@ -659,7 +837,7 @@ std::expected<void, std::string> CHeightField::AddTiles(std::vector<STile>& tile
 }
 
 //////////////////////////////////////////////////////////////////////////
-std::expected<void, std::string> CHeightField::AddParents(std::vector<std::shared_ptr<SNode>>&& tiles)
+std::expected<void, std::string> CHeightField::MakeTree(std::vector<std::shared_ptr<SNode>>&& tiles)
 {
 	std::expected<void, std::string>    result;
 	std::vector<std::shared_ptr<SNode>> nodes;
@@ -738,27 +916,41 @@ std::expected<void, std::string> CHeightField::AddParents(std::vector<std::share
 			}
 		}
 
-		std::vector<uint32_t> all(m_nodes.size());
-		std::iota(all.begin(), all.end(), 0u);
+		uint64_t const edition{ ++gNumEditions };
 
-		bool const isWhole{ ForEachByLevel(all, [this](uint32_t const index)
+		for (uint32_t index{ 0u }; index < m_nodes.size(); ++index)
 		{
-			SNode& node{ *m_nodes[index] };
-
-			if (node.isLeaf)
-			{
-				FillHoles(node.tile);
-			}
-			else
-			{
-				FillParent(node);
-			}
-		}) };
-
-		if (!isWhole)
-		{
-			result = std::unexpected{ std::string{ CalledOff } };
+			m_nodes[index]->edition = edition;
 		}
+	}
+
+	return result;
+}
+
+//////////////////////////////////////////////////////////////////////////
+std::expected<void, std::string> CHeightField::FillParents()
+{
+	std::expected<void, std::string> result;
+	std::vector<uint32_t>            all(m_nodes.size());
+	std::iota(all.begin(), all.end(), 0u);
+
+	bool const isWhole{ ForEachByLevel(all, [this](uint32_t const index)
+	{
+		SNode& node{ *m_nodes[index] };
+
+		if (node.isLeaf)
+		{
+			FillHoles(node.tile);
+		}
+		else
+		{
+			FillParent(node);
+		}
+	}) };
+
+	if (!isWhole)
+	{
+		result = std::unexpected{ std::string{ CalledOff } };
 	}
 
 	return result;
@@ -1181,103 +1373,34 @@ void CHeightField::UpdateGaps(CHeightField const& before, uint32_t const index, 
 }
 
 //////////////////////////////////////////////////////////////////////////
-void CHeightField::FindNormals(SNode& node) const
+void CHeightField::FindRing(SNode const& node, SNodeRing& outRing) const
 {
-	std::array<SNode const*, NumSides> beside{};
-
 	for (uint32_t side{ 0u }; side < NumSides; ++side)
 	{
 		uint32_t const other{ FindNode(node.tile.level, node.tile.place + Beyond[side]) };
-		beside[side] = (other != InvalidIndex) ? m_nodes[other].get() : nullptr;
-	}
 
-	// The tile's samples and one more each way, its neighbours'. Not a number where there is no ground, and no slope is taken from there.
-	constexpr uint32_t Width{ SamplesPerSide + 2u };
-	std::vector<float> heights(size_t{ Width } * Width, std::numeric_limits<float>::quiet_NaN());
-
-	auto const take = [&heights](SNode const& from, Math::UVec2 const& sample, uint32_t const index)
-	{
-		heights[index] = HasGroundAt(from.tile, sample.x, sample.y) ? static_cast<float>(GetGiven(from, sample)) : heights[index];
-	};
-
-	std::vector<uint8_t> const hasGround{ FindGround(node.tile) };
-
-	for (uint32_t z{ 0u }; z < SamplesPerSide; ++z)
-	{
-		uint16_t const* const pHeights{ node.tile.heights.data() + size_t{ z } * SamplesPerSide };
-		uint8_t const* const  pGround{ hasGround.data() + size_t{ z } * SamplesPerSide };
-		float* const          pRow{ heights.data() + size_t{ z + 1u } * Width + 1u };
-
-		for (uint32_t x{ 0u }; x < SamplesPerSide; ++x)
+		for (uint32_t along{ 0u }; along < SamplesPerSide && other != InvalidIndex; ++along)
 		{
-			pRow[x] = (pGround[x] != 0u) ? static_cast<float>(pHeights[x]) : std::numeric_limits<float>::quiet_NaN();
-		}
-	}
+			// One inside the side by which that one touches this.
+			std::array<Math::UVec2, NumSides> const samples{ Math::UVec2{ QuadsPerTile - 1u, along }, Math::UVec2{ 1u, along }, Math::UVec2{ along, QuadsPerTile - 1u }, Math::UVec2{ along, 1u } };
+			uint32_t const                          index{ side * SamplesPerSide + along };
 
-	for (uint32_t i{ 0u }; i < node.givenEdges.size(); ++i)
-	{
-		Math::UVec2 const sample{ GetAlong(static_cast<ESide>(i / SamplesPerSide), i % SamplesPerSide, QuadsPerTile) };
-		take(node, sample, (sample.y + 1u) * Width + sample.x + 1u);
-	}
-
-	for (uint32_t along{ 0u }; along < SamplesPerSide; ++along)
-	{
-		auto const takeBeside = [&](ESide const side, Math::UVec2 const& sample, uint32_t const index)
-		{
-			if (beside[std::to_underlying(side)] != nullptr)
+			if (HasGroundAt(m_nodes[other]->tile, samples[side].x, samples[side].y))
 			{
-				take(*beside[std::to_underlying(side)], sample, index);
+				outRing.heights[index]          = GetGiven(*m_nodes[other], samples[side]);
+				outRing.hasGround[index / 32u] |= 1u << (index % 32u);
 			}
-		};
-
-		takeBeside(ESide::LeastX, Math::UVec2{ QuadsPerTile - 1u, along }, (along + 1u) * Width);
-		takeBeside(ESide::MostX, Math::UVec2{ 1u, along }, (along + 1u) * Width + Width - 1u);
-		takeBeside(ESide::LeastZ, Math::UVec2{ along, QuadsPerTile - 1u }, along + 1u);
-		takeBeside(ESide::MostZ, Math::UVec2{ along, 1u }, (Width - 1u) * Width + along + 1u);
-	}
-
-	// Over the two quads on either side, or the one that is there; without a branch, so that several samples are worked out at once.
-	auto const findRise = [](float const least, float const middle, float const most)
-	{
-		float const from{ std::isnan(least) ? middle : least };
-		float const to{ std::isnan(most) ? middle : most };
-		float const share{ (std::isnan(least) || std::isnan(most)) ? 1.0f : 0.5f };
-
-		return std::isnan(middle) ? 0.0f : share * (to - from);
-	};
-
-	auto const pack = [](float const part)
-	{
-		constexpr float Whole{ static_cast<float>(std::numeric_limits<int8_t>::max()) };
-
-		return static_cast<int8_t>(static_cast<int32_t>(part * Whole + std::copysign(0.5f, part)));
-	};
-
-	float const slopeOfStep{ m_heightStep / (m_spacing * static_cast<float>(1u << node.tile.level)) };
-
-	node.normals.resize(SamplesPerTile);
-
-	for (uint32_t row{ 0u }; row < SamplesPerSide; ++row)
-	{
-		float const* const   pBelow{ heights.data() + size_t{ row } * Width + 1u };
-		float const* const   pRow{ pBelow + Width };
-		float const* const   pAbove{ pRow + Width };
-		SPackedNormal* const pNormals{ node.normals.data() + size_t{ row } * SamplesPerSide };
-
-		for (uint32_t x{ 0u }; x < SamplesPerSide; ++x)
-		{
-			float const riseX{ slopeOfStep * findRise(pRow[static_cast<int32_t>(x) - 1], pRow[x], pRow[x + 1u]) };
-			float const riseZ{ slopeOfStep * findRise(pBelow[x], pRow[x], pAbove[x]) };
-			float const scale{ -1.0f / std::sqrt(riseX * riseX + 1.0f + riseZ * riseZ) };
-
-			pNormals[x] = SPackedNormal{ .x = pack(riseX * scale), .z = pack(riseZ * scale) };
 		}
 	}
-
-	// A coarser level's ground closes small holes, and is shaded by these samples.
-	SpreadOverHoles(node.tile, [&node](uint32_t const from, uint32_t const to) { node.normals[to] = node.normals[from]; });
 }
 
+//////////////////////////////////////////////////////////////////////////
+void CHeightField::FindNormals(SNode& node) const
+{
+	SNodeRing ring;
+	FindRing(node, ring);
+	MakeNormals(node, ring, GetSlopeOfStep(node.tile.level));
+}
 //////////////////////////////////////////////////////////////////////////
 STile CHeightField::GetTile(uint32_t const node) const
 {
@@ -1316,12 +1439,7 @@ std::expected<std::shared_ptr<CHeightField const>, std::string> CHeightField::Ed
 {
 	auto edited{ std::make_shared<CHeightField>() };
 
-	edited->m_nodes        = m_nodes;
-	edited->m_pLayout      = m_pLayout;
-	edited->m_numLevels    = m_numLevels;
-	edited->m_spacing      = m_spacing;
-	edited->m_heightOffset = m_heightOffset;
-	edited->m_heightStep   = m_heightStep;
+	CopyTo(*edited);
 
 	return edited->Replace(*this, tiles).transform([&edited] { return std::shared_ptr<CHeightField const>{ std::move(edited) }; });
 }
@@ -1423,6 +1541,16 @@ std::expected<void, std::string> CHeightField::Replace(CHeightField const& befor
 
 		if (isWhole)
 		{
+			uint64_t const edition{ ++gNumEditions };
+
+			for (uint32_t index{ 0u }; index < m_nodes.size(); ++index)
+			{
+				if (isOwn[index] != 0u)
+				{
+					m_nodes[index]->edition = edition;
+				}
+			}
+
 			FindBounds();
 		}
 		else
@@ -1563,6 +1691,111 @@ uint32_t CHeightField::FindNode(uint32_t const level, Math::IVec2 const& place) 
 }
 
 //////////////////////////////////////////////////////////////////////////
+bool CHeightField::HasFamily(uint32_t const node) const
+{
+	return std::ranges::any_of(m_nodes[node]->children, [this](uint32_t const child) { return child != InvalidIndex && HasSamples(*m_nodes[child]); });
+}
+
+//////////////////////////////////////////////////////////////////////////
+std::shared_ptr<CHeightField const> CHeightField::WithNodes(std::span<SNodeAt const> const nodes) const
+{
+	auto field{ std::make_shared<CHeightField>() };
+	CopyTo(*field);
+
+	for (SNodeAt const& at : nodes)
+	{
+		TGE_ASSERT(at.pNode->tile.place == m_pLayout->places[at.index], "a node of another place, or of another ground");
+		field->m_nodes.Replace(at.index, at.pNode);
+	}
+
+	field->FindBounds();
+
+	return field;
+}
+
+//////////////////////////////////////////////////////////////////////////
+SNodeSamples CHeightField::GetSamples(uint32_t const node) const
+{
+	SNode const& from{ *m_nodes[node] };
+	TGE_ASSERT(HasSamples(from), "a node whose samples are not there");
+
+	SNodeSamples samples{ .heights    = from.tile.heights,
+		                  .holes      = from.tile.holes,
+		                  .kinds      = from.tile.kinds,
+		                  .painted    = from.tile.painted,
+		                  .givenEdges = from.givenEdges,
+		                  .ring       = {},
+		                  .pGaps      = from.pGaps };
+	std::ranges::transform(from.patches, samples.kindsUnder.begin(), &SPatch::kinds);
+	FindRing(from, samples.ring);
+
+	return samples;
+}
+
+//////////////////////////////////////////////////////////////////////////
+std::expected<std::shared_ptr<SNode>, std::string> CHeightField::MakeNode(uint32_t const node, SNodeSamples&& samples) const
+{
+	std::expected<std::shared_ptr<SNode>, std::string> made;
+
+	SNode const&     known{ *m_nodes[node] };
+	constexpr size_t NumQuads{ size_t{ QuadsPerTile } * QuadsPerTile };
+
+	auto pNode{ std::make_shared<SNode>() };
+	pNode->tile = STile{ .place = known.tile.place, .level = known.tile.level, .heights = std::move(samples.heights), .holes = std::move(samples.holes), .kinds = std::move(samples.kinds), .painted = std::move(samples.painted) };
+
+	bool const hasEdges{ samples.givenEdges.size() == ((known.coarserSides != 0u) ? size_t{ NumSides } * SamplesPerSide : 0u) };
+	bool const hasGaps{ known.isLeaf ? samples.pGaps == nullptr
+		                             : samples.pGaps != nullptr && samples.pGaps->over.size() == NumQuads && samples.pGaps->under.size() == NumQuads
+		                                   && samples.pGaps->highest.size() == samples.pGaps->lowest.size() && (samples.pGaps->highest.empty() || samples.pGaps->highest.size() == NumQuads) };
+
+	if (IsWhole(pNode->tile) && hasEdges && hasGaps)
+	{
+		pNode->edition      = known.edition;
+		pNode->children     = known.children;
+		pNode->parent       = known.parent;
+		pNode->lowest       = known.lowest;
+		pNode->highest      = known.highest;
+		pNode->error        = known.error;
+		pNode->coarserSides = known.coarserSides;
+		pNode->isLeaf       = known.isLeaf;
+		pNode->givenEdges   = std::move(samples.givenEdges);
+		pNode->pGaps        = std::move(samples.pGaps);
+
+		for (uint32_t patch{ 0u }; patch < PatchesPerTile; ++patch)
+		{
+			pNode->patches[patch]       = FindPatch(pNode->tile, patch % PatchesPerSide, patch / PatchesPerSide);
+			pNode->patches[patch].kinds = samples.kindsUnder[patch];
+		}
+
+		MakeNormals(*pNode, samples.ring, GetSlopeOfStep(known.tile.level));
+		made = std::move(pNode);
+	}
+	else
+	{
+		made = std::unexpected{ std::format("the samples of the node at {}, {} of level {} are not those of one", known.tile.place.x, known.tile.place.y, known.tile.level) };
+	}
+
+	return made;
+}
+
+//////////////////////////////////////////////////////////////////////////
+void CHeightField::CopyTo(CHeightField& field) const
+{
+	field.m_nodes        = m_nodes;
+	field.m_pLayout      = m_pLayout;
+	field.m_numLevels    = m_numLevels;
+	field.m_spacing      = m_spacing;
+	field.m_heightOffset = m_heightOffset;
+	field.m_heightStep   = m_heightStep;
+}
+
+//////////////////////////////////////////////////////////////////////////
+float CHeightField::GetSlopeOfStep(uint32_t const level) const
+{
+	return m_heightStep / (m_spacing * static_cast<float>(1u << level));
+}
+
+//////////////////////////////////////////////////////////////////////////
 uint32_t CHeightField::GetFirstRoot() const
 {
 	return m_pLayout->levelStarts[m_numLevels - 1u];
@@ -1598,7 +1831,7 @@ std::vector<uint32_t> CHeightField::FindUnshared(CHeightField const& other) cons
 		{
 			index += CNodeList::NodesPerChunk - 1u;
 		}
-		else if (m_nodes[index] != other.m_nodes[index])
+		else if (!SharesNode(other, index))
 		{
 			unshared.emplace_back(index);
 		}
@@ -1608,9 +1841,9 @@ std::vector<uint32_t> CHeightField::FindUnshared(CHeightField const& other) cons
 }
 
 //////////////////////////////////////////////////////////////////////////
-std::optional<float> CHeightField::GetHeight(Math::Vec2 const& place) const
+std::optional<SGroundHeight> CHeightField::FindHeight(Math::Vec2 const& place) const
 {
-	std::optional<float> height;
+	std::optional<SGroundHeight> height;
 
 	Math::DVec2 const steps{ Math::DVec2{ place } / static_cast<double>(m_spacing) };
 
@@ -1630,8 +1863,10 @@ std::optional<float> CHeightField::GetHeight(Math::Vec2 const& place) const
 
 			SNode const& node{ *m_nodes[index] };
 
-			if (node.isLeaf)
+			if (!HasFamily(index))
 			{
+				TGE_ASSERT(HasSamples(node), "a ground is asked for its height before its coarsest level is there");
+
 				Math::DVec2 const quads{ (steps - tile * tileSize) / static_cast<double>(1u << level) };
 				Math::UVec2 const quad{ glm::min(Math::UVec2{ quads }, Math::UVec2{ QuadsPerTile - 1u }) };
 				Math::DVec2 const within{ quads - Math::DVec2{ quad } };
@@ -1642,7 +1877,7 @@ std::optional<float> CHeightField::GetHeight(Math::Vec2 const& place) const
 				}
 
 				double const sample{ GetSampleOn(GetSlope(GetQuad(node.tile, quad.x, quad.y), within.x + within.y > 1.0), within) };
-				height = static_cast<float>(static_cast<double>(m_heightOffset) + static_cast<double>(m_heightStep) * sample);
+				height = SGroundHeight{ .height = static_cast<float>(static_cast<double>(m_heightOffset) + static_cast<double>(m_heightStep) * sample), .error = node.error };
 			}
 		}
 	}
@@ -1729,7 +1964,7 @@ void CHeightField::Walk(SOnTheWay const& next, SRayWalk& walk) const
 	{
 		walk.isSideKnown = false;
 	}
-	else if (node.isLeaf)
+	else if (!HasFamily(next.node))
 	{
 		WalkQuads(node, walk);
 	}
@@ -1812,7 +2047,8 @@ void CHeightField::WalkQuads(SNode const& node, SRayWalk& walk) const
 					if (!walk.hit.has_value() || distance < static_cast<double>(walk.hit->distance))
 					{
 						walk.hit = SRayHit{ .distance = static_cast<float>(distance),
-							                .normal   = Math::Vec3{ glm::normalize(Math::DVec3{ -slope.alongX * rise, 1.0, -slope.alongZ * rise }) } };
+							                .normal   = Math::Vec3{ glm::normalize(Math::DVec3{ -slope.alongX * rise, 1.0, -slope.alongZ * rise }) },
+							                .error    = node.error };
 					}
 				}
 			}

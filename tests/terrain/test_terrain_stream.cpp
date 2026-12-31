@@ -1,0 +1,296 @@
+#include "dab.hpp"
+#include "field_source.hpp"
+#include "ground.hpp"
+#include "same_ground.hpp"
+
+#include <tge/index.hpp>
+#include <tge/init/init.hpp>
+#include <tge/math/constants.hpp>
+#include <tge/terrain/height_field.hpp>
+#include <tge/terrain/node.hpp>
+#include <tge/terrain/terrain_data.hpp>
+#include <tge/terrain/terrain_stream.hpp>
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <random>
+#include <ranges>
+#include <span>
+#include <thread>
+#include <utility>
+#include <vector>
+
+namespace Tge::Terrain
+{
+namespace
+{
+constexpr int32_t TilesPerSide{ 16 };
+constexpr size_t  MiB{ 1024u * 1024u };
+
+//////////////////////////////////////////////////////////////////////////
+STerrainData MakeHills()
+{
+	std::vector<STilePlace> places;
+
+	for (int32_t i{ 0 }; i < TilesPerSide * TilesPerSide; ++i)
+	{
+		places.emplace_back(Math::IVec2{ i % TilesPerSide, i / TilesPerSide } - TilesPerSide / 2);
+	}
+
+	return MakeTerrain(GetHills, places);
+}
+
+//////////////////////////////////////////////////////////////////////////
+Math::CAABB GetBoxAt(Math::Vec2 const& place, float const radius)
+{
+	return Math::CAABB{ Math::Vec3{ place.x - radius, -1'000.0f, place.y - radius }, Math::Vec3{ place.x + radius, 1'000.0f, place.y + radius } };
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Of a node all finer ones or none, and none without what lies over it.
+bool IsCutWell(CHeightField const& field)
+{
+	return std::ranges::all_of(field.GetNodes(), [&field](SNode const& node)
+	{
+		auto const hasSamples = [&field](uint32_t const child) { return child == InvalidIndex || HasSamples(field.GetNode(child)); };
+		auto const hasNone    = [&field](uint32_t const child) { return child == InvalidIndex || !HasSamples(field.GetNode(child)); };
+
+		return std::ranges::all_of(node.children, hasNone) || (HasSamples(node) && std::ranges::all_of(node.children, hasSamples));
+	});
+}
+
+// 1 km a side in 256 tiles, whose samples and normals are 16 MiB with the coarser levels' and their gaps' some 32.
+class CTerrainStreamTest : public ::testing::Test
+{
+protected:
+
+	static void SetUpTestSuite()
+	{
+		Tge::Initialize();
+		pWhole = MakeField(MakeHills());
+	}
+
+	static void TearDownTestSuite()
+	{
+		pWhole.reset();
+		Tge::Terminate();
+	}
+
+	void Open(size_t const mostBytes)
+	{
+		m_pSource = std::make_shared<CFieldSource>(pWhole);
+		ASSERT_TRUE(m_stream.Initialize(m_pSource, mostBytes, true).has_value());
+		m_user = m_stream.AddUser();
+	}
+
+	void TearDown() override
+	{
+		m_stream.Terminate();
+	}
+
+	// Frames until all is there.
+	void Wait()
+	{
+		for (uint32_t i{ 0u }; i < 10'000u && (i < 2u || !m_stream.HasAll(m_user)); ++i)
+		{
+			m_stream.Update();
+			ASSERT_TRUE(IsCutWell(*m_stream.GetField()));
+			std::this_thread::sleep_for(std::chrono::microseconds{ 200 });
+		}
+
+		ASSERT_TRUE(m_stream.HasAll(m_user));
+	}
+
+	void Look(Math::Vec2 const& place, float const radius)
+	{
+		m_stream.WantFinest(m_user, std::array{ GetBoxAt(place, radius) });
+		Wait();
+	}
+
+	static std::shared_ptr<CHeightField const> pWhole;
+
+	std::shared_ptr<CFieldSource> m_pSource;
+	CTerrainStream                m_stream;
+	uint32_t                      m_user{ 0u };
+};
+
+std::shared_ptr<CHeightField const> CTerrainStreamTest::pWhole;
+} // namespace
+
+//////////////////////////////////////////////////////////////////////////
+// Negative controls: TakeReads that lets go of what was read before what lies over it, or takes it; Want without what lies over a family.
+TEST_F(CTerrainStreamTest, WhatIsWantedComesWhateverOrderItIsReadIn)
+{
+	Open(1'000u * MiB);
+
+	std::vector<uint32_t> finest;
+	std::ranges::copy_if(std::views::iota(0u, pWhole->GetFirstRoot()), std::back_inserter(finest), [](uint32_t const node) { return pWhole->GetNode(node).tile.level == 1u; });
+	std::ranges::shuffle(finest, std::mt19937{ 3u });
+
+	m_pSource->TurnRound();
+	m_stream.Want(m_user, finest);
+	Wait();
+
+	uint32_t const numFamilies{ static_cast<uint32_t>(std::ranges::count_if(pWhole->GetNodes(), [](SNode const& node) { return !node.isLeaf; })) };
+	EXPECT_EQ(m_pSource->GetReads().size(), 1u + numFamilies) << "each once, and the coarsest level";
+
+	EXPECT_EQ(CountDifferent(*m_stream.GetField(), *pWhole), 0u);
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Negative controls: FindHeight and Raycast that say no error; that go by the source's coarsest level where finer ground is there.
+TEST_F(CTerrainStreamTest, AnAnswerSaysHowFarOffTheFinestGroundMayBe)
+{
+	Open(1'000u * MiB);
+	Math::Vec2 const at{ 100.0f, -60.0f };
+	Look(at, 20.0f);
+
+	CHeightField const&                   field{ *m_stream.GetField() };
+	std::mt19937                          random{ 5u };
+	std::uniform_real_distribution<float> within{ -500.0f, 500.0f };
+	uint32_t                              numCoarser{ 0u };
+	uint32_t                              numWrong{ 0u };
+
+	for (uint32_t i{ 0u }; i < 5'000u; ++i)
+	{
+		Math::Vec2 const     place{ within(random), within(random) };
+		SGroundHeight const  height{ field.FindHeight(place).value() };
+		SGroundHeight const  finest{ pWhole->FindHeight(place).value() };
+		SRayHit const        hit{ field.Raycast(Math::SRay{ .origin = Math::Vec3{ place.x, 500.0f, place.y }, .direction = -Math::Vec3Up }, 1'000.0f).value() };
+
+		numCoarser += (height.error > 0.0f) ? 1u : 0u;
+		numWrong   += (std::abs(height.height - finest.height) > height.error + 1.0e-3f) ? 1u : 0u;
+		numWrong   += (std::abs(500.0f - hit.distance - height.height) > 1.0e-3f || hit.error != height.error) ? 1u : 0u;
+	}
+
+	EXPECT_EQ(numWrong, 0u);
+	EXPECT_GT(numCoarser, 4'000u);
+	EXPECT_EQ(field.FindHeight(at).value().error, 0.0f);
+	EXPECT_EQ(field.FindHeight(at).value().height, pWhole->FindHeight(at).value().height);
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Negative control: MakeRoom that lets go of nothing.
+TEST_F(CTerrainStreamTest, AFlightOverAllOfItTakesNoMoreThanItsRoom)
+{
+	constexpr size_t Room{ 12u * MiB };
+	Open(Room);
+
+	for (float x{ -480.0f }; x <= 480.0f; x += 40.0f)
+	{
+		Math::Vec2 const at{ x, 0.5f * x };
+		Look(at, 30.0f);
+
+		ASSERT_LE(m_stream.GetStats().numBytes, Room);
+		ASSERT_EQ(m_stream.GetField()->FindHeight(at).value().error, 0.0f);
+	}
+
+	uint64_t const numRead{ m_stream.GetStats().numReadEver };
+	Look(Math::Vec2{ 480.0f, 240.0f }, 30.0f);
+	EXPECT_EQ(m_stream.GetStats().numReadEver, numRead) << "what is there is not read again";
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Negative control: MakeRoom that lets go of what is wanted.
+TEST_F(CTerrainStreamTest, WhatIsWantedIsThereThoughItHasNoRoom)
+{
+	Open(1u * MiB);
+	Look(Math::Vec2{ 0.0f }, 100.0f);
+	EXPECT_GT(m_stream.GetStats().numBytes, 1u * MiB);
+
+	uint64_t const numRead{ m_stream.GetStats().numReadEver };
+	Wait();
+	EXPECT_EQ(m_stream.GetStats().numReadEver, numRead);
+	EXPECT_EQ(m_stream.GetField()->FindHeight(Math::Vec2{ 90.0f }).value().error, 0.0f);
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Negative controls: MayGo that asks for no edition; Take that asks for no news.
+TEST_F(CTerrainStreamTest, EditedGroundStaysAndIsTheSourcesAgainOnceTheEditIsTakenBack)
+{
+	constexpr size_t Room{ 12u * MiB };
+	Open(Room);
+	Look(Math::Vec2{ -300.0f }, 80.0f);
+
+	std::shared_ptr<CHeightField const> const pBefore{ m_stream.GetField() };
+	STerrainData                              data{ MakeHills() };
+	std::vector<STile> const                  tiles{ Apply(data, SDab{ .centre = Math::IVec2{ -600 }, .radius = 20, .lift = 500 }) };
+	auto const                                edited{ pBefore->Edit(std::vector<STile>{ tiles }) };
+	ASSERT_TRUE(edited.has_value()) << edited.error();
+
+	m_stream.Take(**edited);
+	EXPECT_GT(m_stream.GetStats().numEdited, 0u);
+
+	std::shared_ptr<CHeightField const> const pAll{ pWhole->Edit(std::vector<STile>{ tiles }).value() };
+	std::vector<uint32_t> const               changed{ pAll->FindUnshared(*pWhole) };
+	auto const isEditThere = [&]
+	{
+		return std::ranges::all_of(changed, [&](uint32_t const node) { return IsTheSame(m_stream.GetField()->GetNode(node), pAll->GetNode(node)); });
+	};
+
+	EXPECT_TRUE(isEditThere());
+
+	for (float x{ -200.0f }; x <= 480.0f; x += 40.0f)
+	{
+		Look(Math::Vec2{ x }, 30.0f);
+		ASSERT_TRUE(isEditThere());
+	}
+
+	m_stream.Take(*pBefore);
+	EXPECT_EQ(m_stream.GetStats().numEdited, 0u);
+
+	for (float x{ -480.0f }; x <= 480.0f; x += 40.0f)
+	{
+		Look(Math::Vec2{ x, -x }, 30.0f);
+	}
+
+	EXPECT_GT(m_stream.GetField()->FindHeight(Math::Vec2{ -300.0f }).value().error, 0.0f) << "it went like any other";
+	Look(Math::Vec2{ -300.0f }, 80.0f);
+	EXPECT_TRUE(std::ranges::all_of(changed, [&](uint32_t const node) { return IsTheSame(m_stream.GetField()->GetNode(node), pWhole->GetNode(node)); }));
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Negative control: a family that could not be read left as missing.
+TEST_F(CTerrainStreamTest, WhatCannotBeReadStaysCoarserAndIsNotAskedForAgain)
+{
+	Open(1'000u * MiB);
+	uint32_t const broken{ pWhole->FindNode(1u, Math::IVec2{ 0 }) };
+	m_pSource->Break(broken);
+
+	Look(Math::Vec2{ 10.0f }, 5.0f);
+	EXPECT_GT(m_stream.GetField()->FindHeight(Math::Vec2{ 10.0f }).value().error, 0.0f);
+	EXPECT_EQ(m_stream.GetStats().numUnreadable, 1u);
+
+	size_t const numReads{ m_pSource->GetReads().size() };
+
+	for (uint32_t i{ 0u }; i < 10u; ++i)
+	{
+		m_stream.Update();
+	}
+
+	EXPECT_EQ(m_pSource->GetReads().size(), numReads);
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Negative control: StartReads that serves the first user whole.
+TEST_F(CTerrainStreamTest, NoUserWaitsForAllThatAnotherWants)
+{
+	Open(1'000u * MiB);
+	uint32_t const second{ m_stream.AddUser() };
+	uint32_t const last{ pWhole->FindNode(1u, Math::IVec2{ TilesPerSide / 4 - 1 }) };
+
+	m_stream.WantFinest(m_user, std::array{ GetBoxAt(Math::Vec2{ 0.0f }, 1'000.0f) });
+	m_stream.Want(second, std::array{ last });
+	Wait();
+
+	std::vector<uint32_t> const reads{ m_pSource->GetReads() };
+	EXPECT_LT(std::ranges::find(reads, last) - reads.begin(), std::ranges::ssize(reads) / 2);
+}
+} // namespace Tge::Terrain

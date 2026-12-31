@@ -785,8 +785,10 @@ add_library(TgeTerrain STATIC ${TgeTerrain_FILES})
 add_library(Tge::Terrain ALIAS TgeTerrain)
 
 target_link_libraries(TgeTerrain
-	PUBLIC Tge::Math
-	PRIVATE Tge::Threading
+	PUBLIC
+		Tge::Math
+		Tge::Threading
+	PRIVATE Tge::Logging
 )
 
 # ============================================================================

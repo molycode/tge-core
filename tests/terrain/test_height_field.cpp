@@ -3,6 +3,7 @@
 #include <tge/math/functions.hpp>
 #include <tge/terrain/grid.hpp>
 #include <tge/terrain/height_field.hpp>
+#include <tge/terrain/terrain_index.hpp>
 #include <tge/terrain/node_count.hpp>
 #include <tge/terrain/side.hpp>
 
@@ -58,23 +59,6 @@ std::string WhyRefused(STerrainData&& data)
 	return result.has_value() ? std::string{} : result.error();
 }
 
-//////////////////////////////////////////////////////////////////////////
-// So far apart that each has a tile of its own over it at twelve levels.
-STerrainData ScatterTiles(int32_t const numPerSide)
-{
-	constexpr int32_t Apart{ 2048 };
-
-	STerrainData data{ .spacing = Spacing, .heightOffset = HeightOffset, .heightStep = HeightStep, .tiles = {} };
-
-	for (int32_t i{ 0 }; i < numPerSide * numPerSide; ++i)
-	{
-		STile& tile{ data.tiles.emplace_back() };
-		tile.place = Apart * (Math::IVec2{ i % numPerSide, i / numPerSide } - numPerSide / 2);
-		tile.heights.assign(SamplesPerTile, static_cast<uint16_t>(i));
-	}
-
-	return data;
-}
 } // namespace
 
 // Between its samples, 0.5 and 1 m apart, a hill bends away from its triangles by less than a quarter of the spacing's square times
@@ -93,10 +77,10 @@ TEST(HeightField, StandsAsHighAsItsGround)
 	for (uint32_t i{ 0u }; i < 20'000u; ++i)
 	{
 		Math::Vec2 const           place{ along(random), along(random) };
-		std::optional<float> const height{ field.GetHeight(place) };
+		std::optional<SGroundHeight> const height{ field.FindHeight(place) };
 
 		ASSERT_TRUE(height.has_value()) << place.x << ", " << place.y;
-		worst = std::max(worst, std::abs(static_cast<double>(*height) - GetHills(static_cast<double>(place.x), static_cast<double>(place.y))));
+		worst = std::max(worst, std::abs(static_cast<double>(height->height) - GetHills(static_cast<double>(place.x), static_cast<double>(place.y))));
 	}
 
 	EXPECT_LT(worst, 0.25 * 0.19 + static_cast<double>(HeightStep));
@@ -110,7 +94,7 @@ TEST(HeightField, HasNoHeightBesideItsTiles)
 
 	for (Math::Vec2 const& place : { Math::Vec2{ Least - 0.1f, 3.0f }, Math::Vec2{ 3.0f, Most + 0.1f }, Math::Vec2{ 1.0e9f, 0.0f } })
 	{
-		EXPECT_FALSE(field.GetHeight(place).has_value()) << place.x << ", " << place.y;
+		EXPECT_FALSE(field.FindHeight(place).has_value()) << place.x << ", " << place.y;
 	}
 }
 
@@ -219,11 +203,11 @@ TEST(HeightField, TilesOfTwoSizesMeetWithoutAStep)
 
 	for (float z{ 0.25f }; z < Border; z += 0.25f)
 	{
-		std::optional<float> const finer{ field.GetHeight(Math::Vec2{ std::nextafter(Border, 0.0f), z }) };
+		std::optional<SGroundHeight> const finer{ field.FindHeight(Math::Vec2{ std::nextafter(Border, 0.0f), z }) };
 
 		if (finer.has_value())
 		{
-			worst = std::max(worst, std::abs(*finer - field.GetHeight(Math::Vec2{ Border, z }).value()));
+			worst = std::max(worst, std::abs(finer->height - field.FindHeight(Math::Vec2{ Border, z }).value().height));
 			++numHeights;
 		}
 	}
@@ -294,7 +278,7 @@ TEST(HeightField, ANodeLiesNoFurtherFromTheFinestGroundThanItSays)
 				Math::UVec2 const          sample{ i % samplesPerSide, i / samplesPerSide };
 				Math::UVec2 const          corner{ sample / samplesPerQuad };
 				Math::Vec2 const           within{ Math::Vec2{ sample % samplesPerQuad } / static_cast<float>(samplesPerQuad) };
-				std::optional<float> const finest{ field.GetHeight(least + Math::Vec2{ sample } * Spacing) };
+				std::optional<SGroundHeight> const finest{ field.FindHeight(least + Math::Vec2{ sample } * Spacing) };
 
 				auto const heightAt = [&](uint32_t const x, uint32_t const z) { return field.GetHeightOf(node.tile.heights[(corner.y + z) * SamplesPerSide + corner.x + x]); };
 
@@ -304,7 +288,7 @@ TEST(HeightField, ANodeLiesNoFurtherFromTheFinestGroundThanItSays)
 					float const at{ isFurther ? heightAt(1u, 1u) : heightAt(0u, 0u) };
 					float const alongX{ isFurther ? (1.0f - within.x) * (heightAt(0u, 1u) - at) : within.x * (heightAt(1u, 0u) - at) };
 					float const alongZ{ isFurther ? (1.0f - within.y) * (heightAt(1u, 0u) - at) : within.y * (heightAt(0u, 1u) - at) };
-					furthest = std::max(furthest, std::abs(at + alongX + alongZ - *finest));
+					furthest = std::max(furthest, std::abs(at + alongX + alongZ - finest->height));
 				}
 			}
 
@@ -326,9 +310,9 @@ TEST(HeightField, HasNoHeightInAHole)
 	CHeightField field;
 	ASSERT_TRUE(field.Initialize(std::move(data)).has_value());
 
-	EXPECT_FALSE(field.GetHeight(Math::Vec2{ 40.5f, 7.5f } * Spacing).has_value());
-	EXPECT_TRUE(field.GetHeight(Math::Vec2{ 39.5f, 7.5f } * Spacing).has_value());
-	EXPECT_TRUE(field.GetHeight(Math::Vec2{ 40.5f, 8.5f } * Spacing).has_value());
+	EXPECT_FALSE(field.FindHeight(Math::Vec2{ 40.5f, 7.5f } * Spacing).has_value());
+	EXPECT_TRUE(field.FindHeight(Math::Vec2{ 39.5f, 7.5f } * Spacing).has_value());
+	EXPECT_TRUE(field.FindHeight(Math::Vec2{ 40.5f, 8.5f } * Spacing).has_value());
 }
 
 // Of its four finer ones.
@@ -590,7 +574,7 @@ TEST(HeightField, OnceRefusedItIsEmptyAndTakesOther)
 	CHeightField field;
 	EXPECT_FALSE(field.Initialize(MakeTerrain(GetRamp, std::array{ STilePlace{ { 0, 0 }, 0u }, STilePlace{ { 0, 0 }, 1u } })).has_value());
 	EXPECT_TRUE(field.GetNodes().empty());
-	EXPECT_FALSE(field.GetHeight(Math::Vec2{ 3.0f, 3.0f }).has_value());
+	EXPECT_FALSE(field.FindHeight(Math::Vec2{ 3.0f, 3.0f }).has_value());
 	EXPECT_FALSE(field.Raycast(Math::SRay{ .origin = Math::Vec3{ 3.0f, 90.0f, 3.0f }, .direction = Math::Vec3Down }, 200.0f).has_value());
 
 	EXPECT_TRUE(field.Initialize(MakeTerrain(GetRamp, std::array{ STilePlace{ { 5, 5 } } })).has_value());
@@ -601,7 +585,19 @@ TEST(HeightField, OnceRefusedItIsEmptyAndTakesOther)
 //////////////////////////////////////////////////////////////////////////
 TEST(HeightField, RefusesMoreNodesThanItMayHave)
 {
-	EXPECT_NE(WhyRefused(ScatterTiles(53)).find(std::to_string(MaxNodes)), std::string::npos);
+	// So far apart that each has a tile of its own over it at twelve levels.
+	constexpr int32_t Apart{ 2048 };
+	constexpr int32_t NumPerSide{ 105 };
+
+	STerrainIndex index{ .spacing = Spacing, .heightOffset = HeightOffset, .heightStep = HeightStep, .nodes = {} };
+
+	for (int32_t i{ 0 }; i < NumPerSide * NumPerSide; ++i)
+	{
+		index.nodes.emplace_back(STerrainIndex::SEntry{ .place = Apart * (Math::IVec2{ i % NumPerSide, i / NumPerSide } - NumPerSide / 2), .isLeaf = true });
+	}
+
+	std::string const why{ CHeightField{}.Initialize(index).error_or("") };
+	EXPECT_NE(why.find(std::to_string(MaxNodes)), std::string::npos) << why;
 }
 
 //////////////////////////////////////////////////////////////////////////
@@ -626,7 +622,7 @@ TEST(HeightField, MayHaveMoreNodesThanATextureHasLayers)
 	EXPECT_GT(field.GetNodes().size(), 2048u);
 
 	float const last{ (static_cast<float>(NumPerSide) - 0.5f) * static_cast<float>(QuadsPerTile) * Spacing };
-	EXPECT_NEAR(field.GetHeight(Math::Vec2{ last }).value_or(0.0f), HeightOffset + 3'000.0f * HeightStep, 1.0e-3f);
+	EXPECT_NEAR(field.FindHeight(Math::Vec2{ last }).value_or(SGroundHeight{}).height, HeightOffset + 3'000.0f * HeightStep, 1.0e-3f);
 }
 
 //////////////////////////////////////////////////////////////////////////

@@ -27,7 +27,7 @@ protected:
 
 	void SetUp() override { ASSERT_TRUE(m_field.Initialize(MakeTerrain(GetHills, GetTwoSizes())).has_value()); }
 
-	float GetHeightOver(Math::Vec3 const& place) const { return place.y - m_field.GetHeight(Math::Vec2{ place.x, place.z }).value_or(Math::Infinity); }
+	float GetHeightOver(Math::Vec3 const& place) const { return place.y - m_field.FindHeight(Math::Vec2{ place.x, place.z }).value_or(SGroundHeight{ .height = Math::Infinity }).height; }
 
 	CHeightField m_field;
 };
@@ -83,7 +83,7 @@ TEST_F(CTerrainRaycastTest, NoRaySlipsThroughASeam)
 	{
 		for (float const z : { 0.0f, 0.5f, 0.75f, 16.0f, 64.0f, 128.0f, 192.0f })
 		{
-			Math::Vec3 const target{ x, m_field.GetHeight(Math::Vec2{ x, z }).value(), z };
+			Math::Vec3 const target{ x, m_field.FindHeight(Math::Vec2{ x, z }).value().height, z };
 
 			for (Math::Vec3 const& way : { Math::Vec3{ 0.0f, 20.0f, 0.0f }, Math::Vec3{ 3.0f, 20.0f, 0.0f }, Math::Vec3{ 0.0f, 20.0f, -3.0f }, Math::Vec3{ -3.0f, 20.0f, 3.0f },
 			                               Math::Vec3{ 3.0f, 20.0f, 3.0f }, Math::Vec3{ 0.0f, -20.0f, 0.0f }, Math::Vec3{ -3.0f, -20.0f, -3.0f } })
@@ -146,8 +146,8 @@ TEST(TerrainRaycast, NoRaySlipsThroughTheLineWhereTwoTilesMeet)
 			Math::Vec3 const way{ static_cast<float>(pick(1, 120) * (pick(0, 1) * 2 - 1)), 0.015625f * static_cast<float>(pick(-40'000, 40'000)), static_cast<float>(pick(-28, 28)) };
 			Math::Vec3 const from{ at - way };
 			Math::Vec3 const to{ at + way };
-			float const      overFrom{ from.y - field.GetHeight(Math::Vec2{ from.x, from.z }).value() };
-			float const      overTo{ to.y - field.GetHeight(Math::Vec2{ to.x, to.z }).value() };
+			float const      overFrom{ from.y - field.FindHeight(Math::Vec2{ from.x, from.z }).value().height };
+			float const      overTo{ to.y - field.FindHeight(Math::Vec2{ to.x, to.z }).value().height };
 
 			if (overFrom * overTo < 0.0f)
 			{
@@ -226,7 +226,7 @@ TEST(TerrainRaycast, AlongABorderItMeetsTheNearerGround)
 TEST_F(CTerrainRaycastTest, EndsAtItsReach)
 {
 	Math::SRay const ray{ MakeRay(Math::Vec3{ 10.3f, 100.0f, 20.7f }, Math::Vec3{ 10.3f, 0.0f, 20.7f }) };
-	float const      distance{ 100.0f - m_field.GetHeight(Math::Vec2{ 10.3f, 20.7f }).value() };
+	float const      distance{ 100.0f - m_field.FindHeight(Math::Vec2{ 10.3f, 20.7f }).value().height };
 
 	EXPECT_FALSE(m_field.Raycast(ray, distance - 0.01f).has_value());
 	EXPECT_TRUE(m_field.Raycast(ray, distance + 0.01f).has_value());

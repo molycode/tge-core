@@ -3,7 +3,9 @@
 #include <tge/math/intersection.hpp>
 #include <tge/math/types.hpp>
 #include <tge/non_copyable.hpp>
+#include <tge/terrain/ground_height.hpp>
 #include <tge/terrain/node.hpp>
+#include <tge/terrain/node_at.hpp>
 #include <tge/terrain/node_list.hpp>
 #include <tge/terrain/side.hpp>
 #include <tge/terrain/ray_hit.hpp>
@@ -20,9 +22,12 @@
 namespace Tge::Terrain
 {
 struct SLayout;
+struct SNodeRing;
 struct SOnTheWay;
 struct SRayWalk;
 struct STerrainData;
+struct STerrainIndex;
+struct SNodeSamples;
 struct STile;
 struct STileRows;
 
@@ -42,10 +47,24 @@ public:
 	// that stays as it is, so the time goes by the tiles, and whoever keeps the one before keeps little. Why not, where they do not fit.
 	std::expected<std::shared_ptr<CHeightField const>, std::string> Edit(std::vector<STile>&& tiles) const;
 
-	// Whether the two have a node at this place of their lists that is one and the same: after an Edit, that nothing of it has changed.
-	bool SharesNode(CHeightField const& other, uint32_t node) const { return m_nodes.Shares(other.m_nodes, node); }
+	// A ground of which nothing but this is there yet: WithNodes brings its samples, first those of the coarsest level, which every question needs. Why not, as above.
+	std::expected<void, std::string> Initialize(STerrainIndex const& index);
 
-	// The places in both lists of those that the two do not share. Of fields of the same tiles.
+	// What such an index has to say of this ground.
+	STerrainIndex GetIndex() const;
+
+	// The ground with these nodes for its own at their places: ones made of its samples (MakeNode), ones without them, or another field's of the same tiles. A node with samples has those
+	// of the one over it there as well, and of the finer ones of a node all have them or none.
+	std::shared_ptr<CHeightField const> WithNodes(std::span<SNodeAt const> nodes) const;
+
+	// Of a node, all that its samples say and that is not worked out of them alone, and the node made of that again, bit for bit. Why not, where they are none.
+	SNodeSamples                                         GetSamples(uint32_t node) const;
+	std::expected<std::shared_ptr<SNode>, std::string>   MakeNode(uint32_t node, SNodeSamples&& samples) const;
+
+	// Whether the two have the same ground at this place of their lists: after an Edit, that nothing of it has changed.
+	bool SharesNode(CHeightField const& other, uint32_t const node) const { return m_nodes[node]->edition == other.m_nodes[node]->edition; }
+
+	// The places in both lists of those that differ in it. Of fields of the same tiles.
 	std::vector<uint32_t> FindUnshared(CHeightField const& other) const;
 
 	// Whether two are cut into the same tiles at the same scale, whatever their heights.
@@ -63,6 +82,8 @@ public:
 	}
 
 	SNode const& GetNode(uint32_t const index) const { return *m_nodes[index]; }
+	SNodeAt      GetNodeAt(uint32_t const index) const { return SNodeAt{ .index = index, .pNode = m_nodes[index] }; }
+	bool         HasFamily(uint32_t node) const;  // whether the finer nodes under it have their samples; of a leaf false
 	uint32_t     GetNumLevels() const { return m_numLevels; }
 	uint32_t     GetFirstRoot() const;  // of the coarsest level's nodes: from there on they have no parent
 
@@ -78,16 +99,22 @@ public:
 	float         GetHeightOf(uint16_t const sample) const { return m_heightOffset + m_heightStep * static_cast<float>(sample); }
 	Math::CAABB const& GetBounds() const { return m_bounds; }
 
-	// Of the finest ground there. None in its holes and beside it, where its edges of most x and z are too.
-	std::optional<float> GetHeight(Math::Vec2 const& place) const;
+	// Of the finest ground whose samples are there, which says how far off the finest of all it may be. None in its holes and beside it, where its edges of most x and z are too.
+	std::optional<SGroundHeight> FindHeight(Math::Vec2 const& place) const;
 
-	// The first of the finest ground's triangles a ray meets, from above or below. None too for a ray that is no number somewhere.
+	// The first of that ground's triangles a ray meets, from above or below. None too for a ray that is no number somewhere.
 	std::optional<SRayHit> Raycast(Math::SRay const& ray, float reach) const;
 
 private:
 
-	std::expected<void, std::string> AddTiles(std::vector<STile>& tiles, std::vector<std::shared_ptr<SNode>>& outNodes) const;
-	std::expected<void, std::string> AddParents(std::vector<std::shared_ptr<SNode>>&& tiles);
+	static std::expected<void, std::string> AddTiles(std::vector<STile>& tiles, bool hasSamples, std::vector<std::shared_ptr<SNode>>& outNodes);
+	// The tiles with the coarser nodes over them, none of which has samples yet.
+	std::expected<void, std::string> MakeTree(std::vector<std::shared_ptr<SNode>>&& tiles);
+	std::expected<void, std::string> FillParents();
+	void                             Clear();
+	void                             CopyTo(CHeightField& field) const;
+	float                            GetSlopeOfStep(uint32_t level) const;  // by how much it rises a metre where a sample lies one value over the next
+	bool                             TakeScale(float spacing, float heightOffset, float heightStep);
 	void                             FindLayout(SLayout& layout) const;
 	std::expected<void, std::string> CheckSizes();
 	// Of these leaves with all that touch them.
@@ -115,6 +142,7 @@ private:
 	// Of a node, by those that are made: its children, those beside it and the coarser one beyond an edge.
 	void FillParent(SNode& node) const;
 	void FindNormals(SNode& node) const;
+	void FindRing(SNode const& node, SNodeRing& outRing) const;
 	// Beside a coarser tile a finer one's edge runs from each sample they share to the next, or the ground had a step there.
 	void StraightenEdges(SNode& node) const;
 	void FindHeights(SNode& node) const;

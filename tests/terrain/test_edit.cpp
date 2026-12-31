@@ -1,4 +1,6 @@
+#include "dab.hpp"
 #include "ground.hpp"
+#include "same_ground.hpp"
 
 #include <tge/init/init.hpp>
 #include <tge/terrain/grid.hpp>
@@ -27,106 +29,6 @@ namespace Tge::Terrain
 {
 namespace
 {
-//////////////////////////////////////////////////////////////////////////
-bool IsTheSame(SNode const& one, SNode const& other)
-{
-	auto const isSameNormal = [](SPackedNormal const& a, SPackedNormal const& b) { return a.x == b.x && a.z == b.z; };
-	auto const isSamePatch  = [](SPatch const& a, SPatch const& b)
-	{
-		return a.lowest == b.lowest && a.highest == b.highest && a.hasHoles == b.hasHoles && a.isEmpty == b.isEmpty && a.kinds == b.kinds;
-	};
-
-	bool const hasSameGaps{ (one.pGaps == nullptr || other.pGaps == nullptr) ? one.pGaps == other.pGaps : *one.pGaps == *other.pGaps };
-
-	return hasSameGaps && one.tile == other.tile && std::ranges::equal(one.normals, other.normals, isSameNormal) && std::ranges::equal(one.patches, other.patches, isSamePatch)
-	    && one.children == other.children && one.parent == other.parent && one.lowest == other.lowest && one.highest == other.highest && one.error == other.error
-	    && one.coarserSides == other.coarserSides && one.givenEdges == other.givenEdges && one.isLeaf == other.isLeaf;
-}
-
-//////////////////////////////////////////////////////////////////////////
-uint32_t CountDifferent(CHeightField const& one, CHeightField const& other)
-{
-	uint32_t numDifferent{ static_cast<uint32_t>(one.GetNodes().size() != other.GetNodes().size()) };
-
-	for (uint32_t i{ 0u }; numDifferent == 0u && i < one.GetNodes().size(); ++i)
-	{
-		numDifferent += IsTheSame(one.GetNode(i), other.GetNode(i)) ? 0u : 1u;
-	}
-
-	return numDifferent;
-}
-
-// A round place that is lifted, painted or cut out, over whatever tiles it reaches: in steps of the terrain from its origin.
-struct SDab final
-{
-	Math::IVec2 centre{ 0 };
-	int32_t     radius{ 0 };
-	int32_t     lift{ 0 };
-	uint32_t    kind{ 0u };
-	bool        cuts{ false };
-};
-
-//////////////////////////////////////////////////////////////////////////
-std::vector<STile> Apply(STerrainData& data, SDab const& dab)
-{
-	std::vector<STile> changed;
-
-	for (STile& tile : data.tiles)
-	{
-		int32_t const step{ 1 << tile.level };
-		bool          isChanged{ false };
-
-		auto const isWithin = [&](Math::IVec2 const& twiceAt)
-		{
-			Math::IVec2 const away{ twiceAt - 2 * dab.centre };
-
-			return away.x * away.x + away.y * away.y <= 4 * dab.radius * dab.radius;
-		};
-
-		for (uint32_t i{ 0u }; i < SamplesPerTile; ++i)
-		{
-			Math::IVec2 const sample{ static_cast<int32_t>(i % SamplesPerSide), static_cast<int32_t>(i / SamplesPerSide) };
-			Math::IVec2 const at{ (tile.place * static_cast<int32_t>(QuadsPerTile) + sample) * step };
-
-			if (isWithin(2 * at))
-			{
-				tile.heights[i] = static_cast<uint16_t>(tile.heights[i] + dab.lift);
-				isChanged       = true;
-
-				if (dab.kind != 0u)
-				{
-					tile.kinds.resize(SamplesPerTile);
-					tile.kinds[i] = PackKinds(SKinds{ .first = dab.kind, .second = dab.kind, .share = 0u });
-				}
-			}
-
-			if (dab.cuts && sample.x < static_cast<int32_t>(QuadsPerTile) && sample.y < static_cast<int32_t>(QuadsPerTile) && isWithin(2 * at + step))
-			{
-				tile.holes.resize(HoleWordsPerTile);
-				tile.holes[static_cast<size_t>(sample.y) * HoleWordsPerRow + static_cast<size_t>(sample.x) / 32u] |= 1u << (sample.x % 32);
-				isChanged = true;
-			}
-		}
-
-		if (isChanged)
-		{
-			changed.emplace_back(tile);
-		}
-	}
-
-	return changed;
-}
-
-//////////////////////////////////////////////////////////////////////////
-std::shared_ptr<CHeightField const> MakeField(STerrainData data)
-{
-	auto       field{ std::make_shared<CHeightField>() };
-	auto const result{ field->Initialize(std::move(data)) };
-	EXPECT_TRUE(result.has_value()) << result.error();
-
-	return field;
-}
-
 //////////////////////////////////////////////////////////////////////////
 std::string WhyRefused(CHeightField const& field, std::vector<STile>&& tiles)
 {
@@ -231,7 +133,7 @@ TEST(TerrainEdit, ItSharesEveryNodeThatStaysAsItIs)
 
 //////////////////////////////////////////////////////////////////////////
 // Of more nodes than a chunk of the list has. The field before stays as it was, though the two have most chunks in common.
-// Negative controls: CNodeList::Replace without a chunk of its own; FindUnshared that takes the last node of a chunk for all of it.
+// Negative controls: CNodeList::Replace without a chunk of its own; FindUnshared that takes the last node of a chunk for all of it; Replace that gives no edition, or the same one twice.
 TEST(TerrainEdit, WhatTwoFieldsDoNotShareIsFoundAndTheOneBeforeStays)
 {
 	std::vector<STilePlace> places;
@@ -248,22 +150,32 @@ TEST(TerrainEdit, WhatTwoFieldsDoNotShareIsFoundAndTheOneBeforeStays)
 	ASSERT_TRUE(after.has_value()) << after.error();
 	ASSERT_GT(before->GetNodes().size(), 2u * CNodeList::NodesPerChunk);
 
-	std::vector<uint32_t> unshared;
-
-	for (uint32_t i{ 0u }; i < before->GetNodes().size(); ++i)
-	{
-		if (!before->SharesNode(**after, i))
-		{
-			unshared.emplace_back(i);
-		}
-	}
-
-	EXPECT_FALSE(unshared.empty());
-	EXPECT_LT(unshared.size(), 30u);
-	EXPECT_EQ((*after)->FindUnshared(*before), unshared);
-	EXPECT_TRUE(before->FindUnshared(*before).empty());
 	EXPECT_EQ(CountDifferent(*before, *MakeField(old)), 0u);
 	EXPECT_EQ(CountDifferent(**after, *MakeField(data)), 0u);
+
+	auto const later{ (*after)->Edit(Apply(data, SDab{ .centre = Math::IVec2{ 300, -200 }, .radius = 70, .lift = 300 })) };
+	ASSERT_TRUE(later.has_value()) << later.error();
+
+	auto const findMissed = [](CHeightField const& one, CHeightField const& other)
+	{
+		std::vector<uint32_t> const unshared{ one.FindUnshared(other) };
+		uint32_t                    numMissed{ 0u };
+
+		for (uint32_t i{ 0u }; i < one.GetNodes().size(); ++i)
+		{
+			numMissed += (IsTheSame(one.GetNode(i), other.GetNode(i)) || std::ranges::binary_search(unshared, i)) ? 0u : 1u;
+		}
+
+		EXPECT_FALSE(unshared.empty());
+		EXPECT_LT(unshared.size(), 30u);
+
+		return numMissed;
+	};
+
+	EXPECT_EQ(findMissed(*before, **after), 0u);
+	EXPECT_EQ(findMissed(**after, **later), 0u);
+	EXPECT_EQ(findMissed(**later, *before), 0u);
+	EXPECT_TRUE(before->FindUnshared(*before).empty());
 }
 
 //////////////////////////////////////////////////////////////////////////
