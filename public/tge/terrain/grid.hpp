@@ -21,6 +21,14 @@ constexpr uint32_t HoleWordsPerTile{ HoleWordsPerRow * QuadsPerTile };
 // A bit a sample.
 constexpr uint32_t PaintedWordsPerTile{ (SamplesPerTile + 31u) / 32u };
 
-// What a texture array of any desktop card has layers for: 4 km at a metre, with its coarser levels, takes 1364.
-constexpr uint32_t MaxNodes{ 2048u };
+// As many as a renderer names in 15 bits of a word: some 9.7 km at half a metre, with the coarser levels.
+constexpr uint32_t MaxNodes{ 32'768u };
+
+// The most a level has where no further one is made of it: two tiles on either side of the origin never lie under one.
+constexpr uint32_t MaxCoarsestNodes{ 4u };
+
+// The scale a ground may have, m: between two samples, and over or under the origin.
+constexpr float MinSpacing{ 0.001f };
+constexpr float MaxSpacing{ 10'000.0f };
+constexpr float MaxHeight{ 1.0e6f };
 } // namespace Tge::Terrain

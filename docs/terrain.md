@@ -24,7 +24,8 @@ height never disagree by more than a coarser level's error.
   a finer edge that is drawn as its parent's (`SNode::coarserSides`).
 - **Samples that two tiles share are the same**, their kinds of ground too, wherever both have a quad at them. A sample that no quad of its tile touches says nothing: it may be
   anything, in each of the tiles that share it.
-- At most 2048 tiles with the coarser levels, the layers of a texture array: 4 km at a metre take 1364.
+- At most 32,768 tiles with the coarser levels (`MaxNodes`), as many as the 15 bits name that the renderer's shadow has for one: 9.7 km a side at half a metre take 30,880, 19 km
+  at a metre as many. `CountNodes` says beforehand what a rectangle of tiles comes to, its coarser levels and those of them with holes among it. All of a ground is held at once: nothing is streamed.
 
 ## Made of it at load
 

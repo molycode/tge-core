@@ -32,13 +32,6 @@ constexpr uint16_t NoGround{ std::numeric_limits<uint16_t>::max() };
 // A float holds each whole number up to here, and so each sample's place in steps.
 constexpr int64_t MaxSteps{ 1 << 24 };
 
-constexpr float MinSpacing{ 0.001f };   // m
-constexpr float MaxSpacing{ 10'000.0f };
-constexpr float MaxHeight{ 1.0e6f };
-
-// The most a level has where no further one is made of it: two tiles on either side of the origin never lie under one.
-constexpr size_t MaxCoarsestNodes{ 4u };
-
 constexpr std::array<Math::IVec2, NumSides> Beyond{ Math::IVec2{ -1, 0 }, Math::IVec2{ 1, 0 }, Math::IVec2{ 0, -1 }, Math::IVec2{ 0, 1 } };
 
 //////////////////////////////////////////////////////////////////////////

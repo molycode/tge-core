@@ -3,6 +3,7 @@
 #include <tge/math/functions.hpp>
 #include <tge/terrain/grid.hpp>
 #include <tge/terrain/height_field.hpp>
+#include <tge/terrain/node_count.hpp>
 #include <tge/terrain/side.hpp>
 
 #include <gtest/gtest.h>
@@ -55,6 +56,24 @@ std::string WhyRefused(STerrainData&& data)
 	auto const   result{ field.Initialize(std::move(data)) };
 
 	return result.has_value() ? std::string{} : result.error();
+}
+
+//////////////////////////////////////////////////////////////////////////
+// So far apart that each has a tile of its own over it at twelve levels.
+STerrainData ScatterTiles(int32_t const numPerSide)
+{
+	constexpr int32_t Apart{ 2048 };
+
+	STerrainData data{ .spacing = Spacing, .heightOffset = HeightOffset, .heightStep = HeightStep, .tiles = {} };
+
+	for (int32_t i{ 0 }; i < numPerSide * numPerSide; ++i)
+	{
+		STile& tile{ data.tiles.emplace_back() };
+		tile.place = Apart * (Math::IVec2{ i % numPerSide, i / numPerSide } - numPerSide / 2);
+		tile.heights.assign(SamplesPerTile, static_cast<uint16_t>(i));
+	}
+
+	return data;
 }
 } // namespace
 
@@ -580,17 +599,71 @@ TEST(HeightField, OnceRefusedItIsEmptyAndTakesOther)
 }
 
 //////////////////////////////////////////////////////////////////////////
-TEST(HeightField, RefusesMoreTilesThanATextureHasLayersFor)
+TEST(HeightField, RefusesMoreNodesThanItMayHave)
 {
-	std::vector<STilePlace> places;
+	EXPECT_NE(WhyRefused(ScatterTiles(53)).find(std::to_string(MaxNodes)), std::string::npos);
+}
 
-	// Each a level's own, so that no two lie under one until the last levels.
-	for (int32_t i{ 0 }; i < 1600; ++i)
+//////////////////////////////////////////////////////////////////////////
+TEST(HeightField, MayHaveMoreNodesThanATextureHasLayers)
+{
+	constexpr int32_t NumPerSide{ 40 };
+
+	STerrainData data{ .spacing = Spacing, .heightOffset = HeightOffset, .heightStep = HeightStep, .tiles = {} };
+
+	for (int32_t i{ 0 }; i < NumPerSide * NumPerSide; ++i)
 	{
-		places.emplace_back(Math::IVec2{ i % 40, i / 40 }, 0u);
+		STile& tile{ data.tiles.emplace_back() };
+		tile.place = Math::IVec2{ i % NumPerSide, i / NumPerSide };
+		tile.heights.assign(SamplesPerTile, uint16_t{ 1'000u });
 	}
 
-	EXPECT_NE(WhyRefused(MakeTerrain([](double, double) { return 0.0; }, places)).find("2048"), std::string::npos);
+	data.tiles.back().heights[SamplesPerTile / 2u] = 3'000u;
+
+	CHeightField field;
+
+	ASSERT_EQ(field.Initialize(std::move(data)).error_or(""), "");
+	EXPECT_GT(field.GetNodes().size(), 2048u);
+
+	float const last{ (static_cast<float>(NumPerSide) - 0.5f) * static_cast<float>(QuadsPerTile) * Spacing };
+	EXPECT_NEAR(field.GetHeight(Math::Vec2{ last }).value_or(0.0f), HeightOffset + 3'000.0f * HeightStep, 1.0e-3f);
+}
+
+//////////////////////////////////////////////////////////////////////////
+TEST(HeightField, HasAsManyNodesAsAreCountedBeforehand)
+{
+	struct SRectangle final
+	{
+		Math::IVec2 least{ 0 };
+		Math::IVec2 most{ 0 };
+	};
+
+	for (auto const& [least, most] : { SRectangle{ { 0, 0 }, { 1, 1 } }, SRectangle{ { -1, -1 }, { 1, 1 } }, SRectangle{ { -2, -2 }, { 2, 2 } }, SRectangle{ { -3, -3 }, { 3, 3 } },
+	                                   SRectangle{ { 1, 0 }, { 6, 2 } }, SRectangle{ { -5, 3 }, { 2, 4 } }, SRectangle{ { 7, -9 }, { 8, -1 } } })
+	{
+		std::vector<STilePlace> places;
+
+		for (int32_t z{ least.y }; z < most.y; ++z)
+		{
+			for (int32_t x{ least.x }; x < most.x; ++x)
+			{
+				places.emplace_back(Math::IVec2{ x, z }, 0u);
+			}
+		}
+
+		CHeightField field;
+		ASSERT_EQ(field.Initialize(MakeTerrain([](double, double) { return 0.0; }, places)).error_or(""), "");
+
+		SNodeCount const count{ CountNodes(least, most) };
+		EXPECT_EQ(count.numTiles, places.size());
+		EXPECT_EQ(count.numNodes, field.GetNodes().size()) << least.x << ", " << least.y << " to " << most.x << ", " << most.y;
+		EXPECT_EQ(count.numHoled, static_cast<uint64_t>(std::ranges::count_if(field.GetNodes(), [](SNode const& node) { return !node.tile.holes.empty(); })))
+			<< least.x << ", " << least.y << " to " << most.x << ", " << most.y;
+		EXPECT_EQ(count.numLevels, field.GetNodes().back().tile.level + 1u);
+	}
+
+	EXPECT_EQ(CountNodes(Math::IVec2{ 2 }, Math::IVec2{ 2 }), SNodeCount{});
+	EXPECT_EQ(CountNodes(Math::IVec2{ -1'000'000'000 }, Math::IVec2{ 1'000'000'000 }).numTiles, 4'000'000'000'000'000'000u);
 }
 
 //////////////////////////////////////////////////////////////////////////
