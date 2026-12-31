@@ -7,10 +7,13 @@
 #include <tge/terrain/tile.hpp>
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace Tge::Terrain
 {
+struct SLevelGaps;
+
 // A tile of the terrain's file, or one made of every second sample of the four beneath it.
 struct SNode final
 {
@@ -25,5 +28,6 @@ struct SNode final
 	uint32_t                           coarserSides{ 0u };  // a bit an ESide beyond which the ground is twice as coarse
 	std::vector<uint16_t>              givenEdges;          // where it has such a side: its heights along each ESide before those were straightened, SamplesPerSide each
 	bool                               isLeaf{ false };
+	std::shared_ptr<SLevelGaps const>  pGaps;                  // to the finer levels' ground; none for a leaf
 };
 } // namespace Tge::Terrain

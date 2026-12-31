@@ -380,4 +380,45 @@ TEST(Kinds, RefusesTilesThatDifferInThem)
 	EXPECT_TRUE(refusal([](STile& tile) { tile.kinds.clear(); }).contains("differ where they meet"));
 	EXPECT_TRUE(refusal([](STile& tile) { tile.kinds.pop_back(); }).contains("has not the samples"));
 }
+
+//////////////////////////////////////////////////////////////////////////
+// A kind on one odd sample is on no coarser level's, and yet under its patch.
+// Negative controls: FindHeights without the children's kinds; FindKinds without the second kind.
+TEST(TerrainKinds, APatchKnowsTheKindsOfAllTheGroundUnderIt)
+{
+	STerrainData data{ MakeTerrain(GetRamp, GetTwoSizes()) };
+
+	auto const tile{ std::ranges::find_if(data.tiles, [](STile const& of) { return of.level == 0u && of.place == Math::IVec2{ 0 }; }) };
+	ASSERT_NE(tile, data.tiles.end());
+	tile->kinds.assign(SamplesPerTile, PackKinds(SKinds{ .first = 2u, .second = 2u, .share = 0u }));
+	tile->kinds[size_t{ 37u } * SamplesPerSide + 71u] = PackKinds(SKinds{ .first = 2u, .second = 9u, .share = 20u });
+
+	// Samples that tiles share are of the same kinds.
+	for (STile& other : data.tiles)
+	{
+		other.kinds.resize(SamplesPerTile, PackKinds(SKinds{ .first = 2u, .second = 2u, .share = 0u }));
+	}
+
+	CHeightField field;
+	auto const   result{ field.Initialize(std::move(data)) };
+	ASSERT_TRUE(result.has_value()) << result.error();
+
+	uint32_t numWith{ 0u };
+
+	for (SNode const& node : field.GetNodes())
+	{
+		for (uint32_t patch{ 0u }; patch < PatchesPerTile; ++patch)
+		{
+			int32_t const     size{ static_cast<int32_t>(QuadsPerPatch << node.tile.level) };
+			Math::IVec2 const first{ node.tile.place * static_cast<int32_t>(QuadsPerTile << node.tile.level)
+				                     + Math::IVec2{ static_cast<int32_t>(patch % PatchesPerSide), static_cast<int32_t>(patch / PatchesPerSide) } * size };
+			bool const        isOver{ first.x <= 71 && 71 < first.x + size && first.y <= 37 && 37 < first.y + size };
+
+			EXPECT_EQ(node.patches[patch].kinds, (1u << 2u) | (isOver ? (1u << 9u) : 0u)) << "patch " << patch << " of level " << node.tile.level;
+			numWith += isOver ? 1u : 0u;
+		}
+	}
+
+	EXPECT_EQ(numWith, field.GetNumLevels());
+}
 } // namespace Tge::Terrain

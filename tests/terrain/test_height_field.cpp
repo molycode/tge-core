@@ -736,4 +736,39 @@ TEST(HeightField, RefusesTilesThatDifferWhereTheirCornersMeet)
 	++data.tiles.front().heights.back();
 	EXPECT_NE(WhyRefused(std::move(data)), "");
 }
+
+// Beside a node on each side: its own parent, another, or none beyond the terrain's end.
+//////////////////////////////////////////////////////////////////////////
+TEST(HeightField, KnowsTheCoarserNodeBeyondEachSide)
+{
+	CHeightField field;
+	ASSERT_TRUE(field.Initialize(MakeTerrain(GetRamp, GetTwoSizes())).has_value());
+
+	constexpr std::array Beyond{ Math::IVec2{ -1, 0 }, Math::IVec2{ 1, 0 }, Math::IVec2{ 0, -1 }, Math::IVec2{ 0, 1 } };
+	uint32_t             numNone{ 0u };
+
+	for (uint32_t index{ 0u }; index < field.GetFirstRoot(); ++index)
+	{
+		SNode const& node{ field.GetNode(index) };
+
+		for (uint32_t side{ 0u }; side < NumSides; ++side)
+		{
+			Math::IVec2 const place{ node.tile.place + Beyond[side] };
+			SNode const* const pBeside{ FindNode(field, Math::IVec2{ place.x >> 1, place.y >> 1 }, node.tile.level + 1u) };
+			uint32_t const     beside{ field.GetCoarserBeside(index, static_cast<ESide>(side)) };
+
+			ASSERT_EQ(beside == InvalidIndex, pBeside == nullptr);
+			ASSERT_TRUE(pBeside == nullptr || pBeside == &field.GetNode(beside));
+			numNone += (pBeside == nullptr) ? 1u : 0u;
+		}
+	}
+
+	EXPECT_GT(numNone, 0u);
+
+	for (uint32_t root{ field.GetFirstRoot() }; root < field.GetNodes().size(); ++root)
+	{
+		EXPECT_EQ(field.GetNode(root).parent, InvalidIndex);
+		EXPECT_EQ(field.GetCoarserBeside(root, ESide::MostX), InvalidIndex);
+	}
+}
 } // namespace Tge::Terrain

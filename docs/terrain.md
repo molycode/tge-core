@@ -8,7 +8,9 @@ height never disagree by more than a coarser level's error.
 | `STerrainData`, `STile` | what a file has: a scale, and tiles of 129x129 heights of 16 bits, of any size |
 | `CHeightField` | the ground made of it: coarser levels over the tiles, normals, boxes, holes; `GetHeight`, `Raycast` and `Edit` |
 | `SNode` | a tile, or one made of every second sample of the four beneath it |
-| `SPatch` | 32x32 quads of a node: what a renderer culls and draws at once |
+| `SPatch` | 32x32 quads of a node: what a renderer culls and draws at once, with the kinds of all the ground under it |
+| `SLevelGaps` | how far the finer levels' ground lies over and under a node's, quad by quad |
+| `CNodeList` | a field's nodes, in chunks that fields share |
 | `SKinds`, `LimitKinds` | which kinds of ground a sample has |
 | `SRule`, `STile::painted`, `IsPainted` | for a tool: where a kind lies by itself, and what a hand has laid all the same |
 | `IsHole`, `HasGroundAt` | whether a quad is missing, and whether a sample says anything |
@@ -29,7 +31,7 @@ height never disagree by more than a coarser level's error.
 
 ## Made of it at load
 
-On all cores, and the same bit for bit whatever their number; in a job that is cancelled meanwhile it is refused, as an edit is. 292 nodes in 7 ms, 457 in 15 and 30,880 in 340 (gcc -O3, 32 threads).
+On all cores, and the same bit for bit whatever their number; in a job that is cancelled meanwhile it is refused, as an edit is. 2,000 nodes in 42 ms and 30,880 in 480 (gcc -O3, 32 threads).
 
 - **Coarser levels** up to one of four tiles at most, all of one size. They take every second sample and no mean: a level that melts into the
   next moves each odd vertex to the even one before it, and stands exactly on it at the end.
@@ -41,6 +43,9 @@ On all cores, and the same bit for bit whatever their number; in a job that is c
   every corner that is drawn is a height of the file, and under a hole the ground goes on as high as its rim, for the corners there that melt to a place under it.
 - **How far a coarser node lies from the finest ground in it, at most** (`SNode::error`): what its child lies off, and how far the child lies from it, added up. A
   bound and never a mean: a shadow drawn from a coarser level by a mean had dark marks wherever single vertices strayed further. Where one of the two has a hole it says nothing.
+- **How far the finer levels' ground lies over and under each quad of a coarser node** (`SNode::pGaps`), by the same sum and never more than from the quad's furthest corner to the furthest sample of the
+  finest ground there: a surface drawn coarse is lifted by it out of the shadow of ground it lacks, and a ray's ground lowered under the drawn one. In half steps of 16 bits: what is more is said to be as far as any may be (`GetHalfSteps`).
+- **Which kinds of ground each patch has under it** (`SPatch::kinds`), those of the finest samples among them.
 - A quad's triangles meet from its most x to its most z, as the renderer's grid has them.
 
 ## An edit
@@ -48,10 +53,10 @@ On all cores, and the same bit for bit whatever their number; in a job that is c
 A field never changes once it is made. `Edit` makes another of it with some of its tiles replaced, and the two **share every node that stays as it is** (`SharesNode`).
 
 - **It is the field that `Initialize` would make of all the tiles, bit for bit**, so nothing depends on how a ground came about. The new nodes are the tiles, all those over them, a neighbour whose normals at the shared edge go by a changed sample, and a finer tile beside a coarser one that changed.
-- **What has changed is a comparison of pointers**, for whoever draws it, and **an undo step is the field from before**: it keeps the replaced nodes and no more. Another thread may go on reading the old one.
+- **What has changed is a comparison of pointers** (`FindUnshared`), chunk by chunk of 256 nodes, so that it costs little however large the ground is; how it is cut into tiles, all fields made of one share (`HasSameTiles`). For whoever draws it, and **an undo step is the field from before**: it keeps the replaced nodes and no more. Another thread may go on reading the old one.
 - Samples that tiles share have to agree, as at load: whoever changes one at an edge hands in every tile that has it. The tiles stay the ones they are, of the same places and sizes.
 - `GetTile` gives a tile as it was before its edge beside a coarser one was straightened, and `GetData` all of them, for a file.
-- A change within one tile takes 0.5 ms on the island (292 nodes), 0.9 on Caldera (457) and 2.0 on 30,880 nodes, gcc -O3.
+- A change within one tile takes 0.9 ms on 2,000 nodes and 1.1 on 30,880, gcc -O3.
 
 ## Kinds of ground
 
@@ -74,4 +79,5 @@ two triangles round the same height each its own way, and a ray may pass both. I
 
 ## Cost
 
-A node is 33 KiB of heights, as much of normals, and as much of kinds where it has other than kind 0: 1.9 GiB for 30,880 of one kind, some 15 % more as the heap rounds them up.
+A node is 33 KiB of heights, as much of normals, and as much of kinds where it has other than kind 0; one with finer ones, every fourth, has 128 KiB of gaps besides: 2.9 GiB for 30,880 of one kind,
+some 10 % more as the heap rounds them up.

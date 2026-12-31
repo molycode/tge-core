@@ -4,7 +4,10 @@
 #include <tge/math/types.hpp>
 #include <tge/non_copyable.hpp>
 #include <tge/terrain/node.hpp>
+#include <tge/terrain/node_list.hpp>
+#include <tge/terrain/side.hpp>
 #include <tge/terrain/ray_hit.hpp>
+#include <array>
 #include <cstdint>
 #include <expected>
 #include <memory>
@@ -16,10 +19,12 @@
 
 namespace Tge::Terrain
 {
+struct SLayout;
 struct SOnTheWay;
 struct SRayWalk;
 struct STerrainData;
 struct STile;
+struct STileRows;
 
 // The ground of a terrain: its tiles and, made of them, the coarser ones over them, for whoever draws it and whoever asks how high it is.
 // Places are m from the terrain's origin. Any number of threads may ask it once it is initialized.
@@ -38,7 +43,13 @@ public:
 	std::expected<std::shared_ptr<CHeightField const>, std::string> Edit(std::vector<STile>&& tiles) const;
 
 	// Whether the two have a node at this place of their lists that is one and the same: after an Edit, that nothing of it has changed.
-	bool SharesNode(CHeightField const& other, uint32_t node) const { return m_nodes[node] == other.m_nodes[node]; }
+	bool SharesNode(CHeightField const& other, uint32_t node) const { return m_nodes.Shares(other.m_nodes, node); }
+
+	// The places in both lists of those that the two do not share. Of fields of the same tiles.
+	std::vector<uint32_t> FindUnshared(CHeightField const& other) const;
+
+	// Whether two are cut into the same tiles at the same scale, whatever their heights.
+	bool HasSameTiles(CHeightField const& other) const;
 
 	// A tile as it was given, but that under its holes the ground goes on. Of a node that is a leaf.
 	STile GetTile(uint32_t node) const;
@@ -48,14 +59,18 @@ public:
 	// Those of the coarsest level come last, at most four, and all the ground lies under them.
 	auto GetNodes() const
 	{
-		return std::views::transform(m_nodes, [](std::shared_ptr<SNode> const& pNode) -> SNode const& { return *pNode; });
+		return std::views::iota(0u, m_nodes.size()) | std::views::transform([this](uint32_t const index) -> SNode const& { return *m_nodes[index]; });
 	}
 
 	SNode const& GetNode(uint32_t const index) const { return *m_nodes[index]; }
 	uint32_t     GetNumLevels() const { return m_numLevels; }
+	uint32_t     GetFirstRoot() const;  // of the coarsest level's nodes: from there on they have no parent
 
 	// The place in GetNodes of a level's node, or InvalidIndex where it has none there. The level is one of GetNumLevels.
 	uint32_t FindNode(uint32_t level, Math::IVec2 const& place) const;
+
+	// Of the level after a node's the one that has the ground beyond a side of it, or InvalidIndex: its own parent too.
+	uint32_t GetCoarserBeside(uint32_t node, ESide side) const;
 
 	float         GetSpacing() const { return m_spacing; }
 	float         GetHeightOffset() const { return m_heightOffset; }
@@ -71,8 +86,9 @@ public:
 
 private:
 
-	std::expected<void, std::string> AddTiles(std::vector<STile>& tiles);
-	std::expected<void, std::string> AddParents();
+	std::expected<void, std::string> AddTiles(std::vector<STile>& tiles, std::vector<std::shared_ptr<SNode>>& outNodes) const;
+	std::expected<void, std::string> AddParents(std::vector<std::shared_ptr<SNode>>&& tiles);
+	void                             FindLayout(SLayout& layout) const;
 	std::expected<void, std::string> CheckSizes();
 	// Of these leaves with all that touch them.
 	std::expected<void, std::string> CheckEdges(std::span<uint32_t const> leaves) const;
@@ -103,17 +119,21 @@ private:
 	void StraightenEdges(SNode& node) const;
 	void FindHeights(SNode& node) const;
 	void FindError(SNode& node) const;
+	void FindGaps(SNode& node) const;
+	// Of a node that took another's place, by what of its own and of its children's is another than before. By node: whether it did, and the rows of quads
+	// whose gaps are others, which this says of the node itself.
+	void UpdateGaps(CHeightField const& before, uint32_t index, std::span<uint8_t const> isOwn, std::span<STileRows> otherRows) const;
 
 	void     WalkInOrder(std::span<uint32_t const, 4u> nodes, SRayWalk& walk) const;
 	void     Walk(SOnTheWay const& next, SRayWalk& walk) const;
 	void     WalkQuads(SNode const& node, SRayWalk& walk) const;
 
-	std::vector<std::shared_ptr<SNode>> m_nodes;       // by level, the finest first, and each level's by its place
-	std::vector<uint32_t>               m_levelStarts; // one a level, and the number of nodes
-	uint32_t                            m_numLevels{ 0u };
-	float                               m_spacing{ 1.0f };
-	float                               m_heightOffset{ 0.0f };
-	float                               m_heightStep{ 0.0f };
-	Math::CAABB                         m_bounds{};
+	CNodeList                      m_nodes;     // by level, the finest first, and each level's by its place
+	std::shared_ptr<SLayout const> m_pLayout;   // which all that are made of it by Edit share
+	uint32_t                       m_numLevels{ 0u };
+	float                          m_spacing{ 1.0f };
+	float                          m_heightOffset{ 0.0f };
+	float                          m_heightStep{ 0.0f };
+	Math::CAABB                    m_bounds{};
 };
 } // namespace Tge::Terrain

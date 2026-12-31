@@ -1,9 +1,15 @@
 #include <tge/terrain/height_field.hpp>
 
+#include "find_level_gaps.hpp"
+#include "layout.hpp"
+#include "tile_rows.hpp"
+
 #include <tge/assert.hpp>
 #include <tge/math/constants.hpp>
 #include <tge/math/functions.hpp>
 #include <tge/terrain/holes.hpp>
+#include <tge/terrain/kinds.hpp>
+#include <tge/terrain/level_gaps.hpp>
 #include <tge/terrain/side.hpp>
 #include <tge/terrain/terrain_data.hpp>
 #include <tge/threading/job_group.hpp>
@@ -80,6 +86,17 @@ bool IsWhole(STile const& tile)
 Math::IVec2 GetParentPlace(Math::IVec2 const& place)
 {
 	return Math::IVec2{ place.x >> 1, place.y >> 1 };
+}
+
+//////////////////////////////////////////////////////////////////////////
+uint32_t FindNodeIn(SLayout const& layout, uint32_t const level, Math::IVec2 const& place)
+{
+	auto const placeOf = [](Math::IVec2 const& of) { return std::pair{ of.y, of.x }; };
+	auto const first{ layout.places.begin() + layout.levelStarts[level] };
+	auto const last{ layout.places.begin() + layout.levelStarts[level + 1u] };
+	auto const found{ std::ranges::lower_bound(first, last, placeOf(place), {}, placeOf) };
+
+	return (found != last && *found == place) ? static_cast<uint32_t>(found - layout.places.begin()) : InvalidIndex;
 }
 
 // The sample that far along a side, and the quad: of the side's own row or column.
@@ -472,6 +489,32 @@ SPatch FindPatch(STile const& tile, uint32_t const column, uint32_t const row)
 
 	return patch;
 }
+
+// Of ground a bit each, of the samples of a patch.
+//////////////////////////////////////////////////////////////////////////
+uint32_t FindKinds(STile const& tile, uint32_t const column, uint32_t const row)
+{
+	uint32_t kinds{ tile.kinds.empty() ? 1u : 0u };
+	uint32_t last{ InvalidIndex };  // that was looked at: they lie side by side in the same form
+
+	for (uint32_t z{ row * QuadsPerPatch }; z <= (row + 1u) * QuadsPerPatch && !tile.kinds.empty(); ++z)
+	{
+		for (uint32_t x{ column * QuadsPerPatch }; x <= (column + 1u) * QuadsPerPatch; ++x)
+		{
+			uint16_t const sample{ tile.kinds[size_t{ z } * SamplesPerSide + x] };
+
+			if (sample != last)
+			{
+				SKinds const of{ UnpackKinds(sample) };
+
+				kinds |= (1u << of.first) | ((of.share > 0u) ? (1u << of.second) : 0u);
+				last   = sample;
+			}
+		}
+	}
+
+	return kinds;
+}
 } // namespace
 
 //////////////////////////////////////////////////////////////////////////
@@ -482,7 +525,7 @@ bool CHeightField::ForEachByLevel(std::span<uint32_t const> const nodes, auto co
 	for (size_t first{ 0u }; isWhole && first < nodes.size();)
 	{
 		uint32_t const level{ m_nodes[nodes[first]]->tile.level };
-		size_t const   last{ static_cast<size_t>(std::ranges::lower_bound(nodes, m_levelStarts[level + 1u]) - nodes.begin()) };
+		size_t const   last{ static_cast<size_t>(std::ranges::lower_bound(nodes, m_pLayout->levelStarts[level + 1u]) - nodes.begin()) };
 
 		isWhole = ForEach(nodes.subspan(first, last - first), work);
 		first   = last;
@@ -496,8 +539,10 @@ std::expected<void, std::string> CHeightField::Initialize(STerrainData&& data)
 {
 	std::expected<void, std::string> result;
 
-	m_nodes.clear();
-	m_levelStarts.clear();
+	std::vector<std::shared_ptr<SNode>> given;
+
+	m_nodes        = {};
+	m_pLayout      = nullptr;
 	m_numLevels    = 0u;
 	m_spacing      = data.spacing;
 	m_heightOffset = data.heightOffset;
@@ -509,8 +554,8 @@ std::expected<void, std::string> CHeightField::Initialize(STerrainData&& data)
 
 	if (hasScale)
 	{
-		result = AddTiles(data.tiles)
-		             .and_then([this] { return AddParents(); })
+		result = AddTiles(data.tiles, given)
+		             .and_then([this, &given] { return AddParents(std::move(given)); })
 		             .and_then([this] { return CheckSizes(); })
 		             .and_then([this]
 		             {
@@ -545,6 +590,7 @@ std::expected<void, std::string> CHeightField::Initialize(STerrainData&& data)
 			                {
 				                FindHeights(*m_nodes[index]);
 				                FindError(*m_nodes[index]);
+				                FindGaps(*m_nodes[index]);
 			                }) };
 
 		if (isWhole)
@@ -560,8 +606,8 @@ std::expected<void, std::string> CHeightField::Initialize(STerrainData&& data)
 	if (!result.has_value())
 	{
 		// Refused, it is no ground, and not half of one.
-		m_nodes.clear();
-		m_levelStarts.clear();
+		m_nodes     = {};
+		m_pLayout   = nullptr;
 		m_numLevels = 0u;
 	}
 
@@ -569,7 +615,7 @@ std::expected<void, std::string> CHeightField::Initialize(STerrainData&& data)
 }
 
 //////////////////////////////////////////////////////////////////////////
-std::expected<void, std::string> CHeightField::AddTiles(std::vector<STile>& tiles)
+std::expected<void, std::string> CHeightField::AddTiles(std::vector<STile>& tiles, std::vector<std::shared_ptr<SNode>>& outNodes) const
 {
 	std::expected<void, std::string> result;
 
@@ -598,13 +644,13 @@ std::expected<void, std::string> CHeightField::AddTiles(std::vector<STile>& tile
 			break;
 		}
 
-		if (!m_nodes.empty() && GetOrder(m_nodes.back()->tile) == GetOrder(tile))
+		if (!outNodes.empty() && GetOrder(outNodes.back()->tile) == GetOrder(tile))
 		{
 			result = std::unexpected{ std::format("two tiles are at {}, {} of level {}", tile.place.x, tile.place.y, tile.level) };
 			break;
 		}
 
-		SNode& node{ *m_nodes.emplace_back(std::make_shared<SNode>()) };
+		SNode& node{ *outNodes.emplace_back(std::make_shared<SNode>()) };
 		node.tile   = std::move(tile);
 		node.isLeaf = true;
 	}
@@ -613,10 +659,11 @@ std::expected<void, std::string> CHeightField::AddTiles(std::vector<STile>& tile
 }
 
 //////////////////////////////////////////////////////////////////////////
-std::expected<void, std::string> CHeightField::AddParents()
+std::expected<void, std::string> CHeightField::AddParents(std::vector<std::shared_ptr<SNode>>&& tiles)
 {
 	std::expected<void, std::string>    result;
-	std::vector<std::shared_ptr<SNode>> tiles{ std::exchange(m_nodes, {}) };
+	std::vector<std::shared_ptr<SNode>> nodes;
+	auto                                pLayout{ std::make_shared<SLayout>() };
 	uint32_t const                      coarsestTile{ tiles.back()->tile.level };
 	auto                                next{ tiles.begin() };
 	std::vector<Math::IVec2>            places;  // of this level's that lie over ones of the level before
@@ -626,40 +673,40 @@ std::expected<void, std::string> CHeightField::AddParents()
 	for (bool isDone{ false }; !isDone && result.has_value(); ++m_numLevels)
 	{
 		uint32_t const level{ m_numLevels };
-		uint32_t const start{ static_cast<uint32_t>(m_nodes.size()) };
+		uint32_t const start{ static_cast<uint32_t>(nodes.size()) };
 
-		m_levelStarts.emplace_back(start);
+		pLayout->levelStarts.emplace_back(start);
 
 		for (Math::IVec2 const& place : places)
 		{
-			SNode& node{ *m_nodes.emplace_back(std::make_shared<SNode>()) };
+			SNode& node{ *nodes.emplace_back(std::make_shared<SNode>()) };
 			node.tile.place = place;
 			node.tile.level = level;
 		}
 
 		for (; next != tiles.end() && (*next)->tile.level == level; ++next)
 		{
-			m_nodes.emplace_back(std::move(*next));
+			nodes.emplace_back(std::move(*next));
 		}
 
-		std::span const nodes{ std::span{ m_nodes }.subspan(start) };
+		std::span const ofLevel{ std::span{ nodes }.subspan(start) };
 		auto const      orderOf = [](std::shared_ptr<SNode> const& pNode) { return GetOrder(pNode->tile); };
-		std::ranges::sort(nodes, {}, orderOf);
+		std::ranges::sort(ofLevel, {}, orderOf);
 
-		auto const twice{ std::ranges::adjacent_find(nodes, {}, orderOf) };
+		auto const twice{ std::ranges::adjacent_find(ofLevel, {}, orderOf) };
 
-		if (twice != nodes.end())
+		if (twice != ofLevel.end())
 		{
 			result = std::unexpected{ std::format("finer tiles lie on the one at {}, {} of level {}", (*twice)->tile.place.x, (*twice)->tile.place.y, level) };
 		}
-		else if (m_nodes.size() > MaxNodes)
+		else if (nodes.size() > MaxNodes)
 		{
 			result = std::unexpected{ std::format("with its coarser levels it takes more than {} tiles", MaxNodes) };
 		}
 
 		places.clear();
 
-		for (std::shared_ptr<SNode> const& pNode : nodes)
+		for (std::shared_ptr<SNode> const& pNode : ofLevel)
 		{
 			places.emplace_back(GetParentPlace(pNode->tile.place));
 		}
@@ -667,13 +714,17 @@ std::expected<void, std::string> CHeightField::AddParents()
 		std::ranges::sort(places, {}, [](Math::IVec2 const& place) { return std::pair{ place.y, place.x }; });
 		places.erase(std::ranges::unique(places).begin(), places.end());
 
-		isDone = level >= coarsestTile && nodes.size() <= MaxCoarsestNodes;
+		isDone = level >= coarsestTile && ofLevel.size() <= MaxCoarsestNodes;
 	}
 
-	m_levelStarts.emplace_back(static_cast<uint32_t>(m_nodes.size()));
+	pLayout->levelStarts.emplace_back(static_cast<uint32_t>(nodes.size()));
 
 	if (result.has_value())
 	{
+		m_nodes = CNodeList{ nodes };
+		FindLayout(*pLayout);
+		m_pLayout = std::move(pLayout);
+
 		for (uint32_t index{ 0u }; index < m_nodes.size(); ++index)
 		{
 			SNode& node{ *m_nodes[index] };
@@ -687,10 +738,10 @@ std::expected<void, std::string> CHeightField::AddParents()
 			}
 		}
 
-		std::vector<uint32_t> nodes(m_nodes.size());
-		std::iota(nodes.begin(), nodes.end(), 0u);
+		std::vector<uint32_t> all(m_nodes.size());
+		std::iota(all.begin(), all.end(), 0u);
 
-		bool const isWhole{ ForEachByLevel(nodes, [this](uint32_t const index)
+		bool const isWhole{ ForEachByLevel(all, [this](uint32_t const index)
 		{
 			SNode& node{ *m_nodes[index] };
 
@@ -711,6 +762,44 @@ std::expected<void, std::string> CHeightField::AddParents()
 	}
 
 	return result;
+}
+
+//////////////////////////////////////////////////////////////////////////
+void CHeightField::FindLayout(SLayout& layout) const
+{
+	uint32_t const numNodes{ m_nodes.size() };
+
+	layout.places.resize(numNodes);
+	layout.isLeaf.resize(numNodes);
+	layout.coarserBesides.resize(numNodes);
+	layout.least = Math::DVec2{ std::numeric_limits<double>::max() };
+	layout.most  = Math::DVec2{ std::numeric_limits<double>::lowest() };
+
+	for (uint32_t index{ 0u }; index < numNodes; ++index)
+	{
+		SNode const& node{ *m_nodes[index] };
+
+		layout.places[index] = node.tile.place;
+		layout.isLeaf[index] = node.isLeaf ? 1u : 0u;
+
+		if (node.isLeaf)
+		{
+			double const size{ static_cast<double>(QuadsPerTile << node.tile.level) };
+
+			layout.least = glm::min(layout.least, Math::DVec2{ node.tile.place } * size);
+			layout.most  = glm::max(layout.most, Math::DVec2{ node.tile.place + 1 } * size);
+		}
+	}
+
+	Threading::ParallelFor(0u, numNodes, [&](uint32_t const index)
+	{
+		uint32_t const level{ m_nodes[index]->tile.level + 1u };
+
+		for (uint32_t side{ 0u }; side < NumSides; ++side)
+		{
+			layout.coarserBesides[index][side] = (level < m_numLevels) ? FindNodeIn(layout, level, GetParentPlace(layout.places[index] + Beyond[side])) : InvalidIndex;
+		}
+	}, CNodeList::NodesPerChunk);
 }
 
 //////////////////////////////////////////////////////////////////////////
@@ -792,9 +881,9 @@ std::expected<void, std::string> CHeightField::CheckSizes()
 {
 	std::expected<void, std::string> result;
 
-	for (std::shared_ptr<SNode> const& pNode : m_nodes)
+	for (uint32_t index{ 0u }; index < m_nodes.size(); ++index)
 	{
-		SNode& node{ *pNode };
+		SNode& node{ *m_nodes[index] };
 
 		for (uint32_t side{ 0u }; side < NumSides && result.has_value(); ++side)
 		{
@@ -831,7 +920,7 @@ void CHeightField::FindTouching(STile const& tile, std::vector<uint32_t>& outLea
 {
 	std::vector<uint32_t> toLookAt;
 
-	for (uint32_t root{ m_levelStarts[m_numLevels - 1u] }; root < m_nodes.size(); ++root)
+	for (uint32_t root{ GetFirstRoot() }; root < m_nodes.size(); ++root)
 	{
 		toLookAt.emplace_back(root);
 	}
@@ -932,8 +1021,22 @@ void CHeightField::FindHeights(SNode& node) const
 
 	for (uint32_t index{ 0u }; index < PatchesPerTile; ++index)
 	{
-		SPatch& patch{ node.patches[index] };
-		patch = FindPatch(node.tile, index % PatchesPerSide, index / PatchesPerSide);
+		SPatch&        patch{ node.patches[index] };
+		uint32_t const column{ index % PatchesPerSide };
+		uint32_t const row{ index / PatchesPerSide };
+
+		patch       = FindPatch(node.tile, column, row);
+		patch.kinds = FindKinds(node.tile, column, row);
+
+		constexpr uint32_t Half{ PatchesPerSide / 2u };
+		static_assert(PatchesPerSide % 2u == 0u, "a quarter of a node has whole patches of its child's under each of its own");
+
+		uint32_t const child{ node.children[row / Half * 2u + column / Half] };
+
+		for (uint32_t part{ 0u }; child != InvalidIndex && part < 4u; ++part)
+		{
+			patch.kinds |= m_nodes[child]->patches[size_t{ row % Half * 2u + part / 2u } * PatchesPerSide + column % Half * 2u + part % 2u].kinds;
+		}
 
 		node.lowest  = Math::Min(node.lowest, patch.lowest);
 		node.highest = Math::Max(node.highest, patch.highest);
@@ -953,27 +1056,21 @@ void CHeightField::FindHeights(SNode& node) const
 //////////////////////////////////////////////////////////////////////////
 void CHeightField::FindBounds()
 {
-	Math::DVec2 least{ std::numeric_limits<double>::max() };
-	Math::DVec2 most{ std::numeric_limits<double>::lowest() };
-	uint16_t    lowest{ NoGround };
-	uint16_t    highest{ 0u };
+	uint16_t lowest{ NoGround };
+	uint16_t highest{ 0u };
 
-	for (std::shared_ptr<SNode> const& pNode : m_nodes)
+	for (uint32_t root{ GetFirstRoot() }; root < m_nodes.size(); ++root)
 	{
-		if (pNode->isLeaf)
-		{
-			double const size{ static_cast<double>(m_spacing) * static_cast<double>(QuadsPerTile << pNode->tile.level) };
-
-			least = glm::min(least, Math::DVec2{ pNode->tile.place } * size);
-			most  = glm::max(most, Math::DVec2{ pNode->tile.place + 1 } * size);
-		}
-
-		lowest  = Math::Min(lowest, pNode->lowest);
-		highest = Math::Max(highest, pNode->highest);
+		lowest  = Math::Min(lowest, m_nodes[root]->lowest);
+		highest = Math::Max(highest, m_nodes[root]->highest);
 	}
 
 	// A terrain of holes alone has no height, and a box all the same.
-	lowest   = Math::Min(lowest, highest);
+	lowest = Math::Min(lowest, highest);
+
+	Math::DVec2 const least{ m_pLayout->least * static_cast<double>(m_spacing) };
+	Math::DVec2 const most{ m_pLayout->most * static_cast<double>(m_spacing) };
+
 	m_bounds = Math::CAABB{ Math::Vec3{ static_cast<float>(least.x), GetHeightOf(lowest), static_cast<float>(least.y) },
 		                    Math::Vec3{ static_cast<float>(most.x), GetHeightOf(highest), static_cast<float>(most.y) } };
 }
@@ -1029,6 +1126,58 @@ void CHeightField::FindError(SNode& node) const
 			node.error = Math::Max(node.error, finer.error + 0.5f * static_cast<float>(furthest) * m_heightStep);
 		}
 	}
+}
+
+//////////////////////////////////////////////////////////////////////////
+void CHeightField::FindGaps(SNode& node) const
+{
+	if (!node.isLeaf)
+	{
+		auto pGaps{ std::make_shared<SLevelGaps>(MakeEmptyGaps()) };
+
+		for (uint32_t child{ 0u }; child < node.children.size(); ++child)
+		{
+			if (node.children[child] != InvalidIndex)
+			{
+				SNode const& finer{ *m_nodes[node.children[child]] };
+				FindLevelGaps(node.tile, child, finer.tile, finer.pGaps.get(), STileRows{ .first = 0u, .end = QuadsPerTile }, *pGaps);
+			}
+		}
+
+		node.pGaps = std::move(pGaps);
+	}
+}
+
+//////////////////////////////////////////////////////////////////////////
+// A child has its quarter of the node to itself, and what changed in neither stays.
+void CHeightField::UpdateGaps(CHeightField const& before, uint32_t const index, std::span<uint8_t const> const isOwn, std::span<STileRows> const otherRows) const
+{
+	SNode&       node{ *m_nodes[index] };
+	SNode const& old{ *before.m_nodes[index] };
+
+	std::shared_ptr<SLevelGaps> pGaps;
+
+	for (uint32_t i{ 0u }; i < node.children.size() && !node.isLeaf; ++i)
+	{
+		uint32_t const child{ node.children[i] };
+
+		if (child != InvalidIndex)
+		{
+			STile const&    tile{ m_nodes[child]->tile };
+			STileRows const coarser{ FindOtherRows(old.tile, node.tile, HalfTile * Math::UVec2{ i & 1u, i >> 1u }, HalfTile) };
+			STileRows       rows{ JoinRows(STileRows{ .first = 2u * coarser.first, .end = 2u * coarser.end }, otherRows[child]) };
+
+			rows = (isOwn[child] != 0u) ? JoinRows(rows, FindOtherRows(before.m_nodes[child]->tile, tile)) : rows;
+
+			if (rows.HasAny())
+			{
+				pGaps            = (pGaps == nullptr) ? std::make_shared<SLevelGaps>(*old.pGaps) : std::move(pGaps);
+				otherRows[index] = JoinRows(otherRows[index], FindLevelGaps(node.tile, i, tile, m_nodes[child]->pGaps.get(), rows, *pGaps));
+			}
+		}
+	}
+
+	node.pGaps = (pGaps != nullptr) ? std::move(pGaps) : old.pGaps;
 }
 
 //////////////////////////////////////////////////////////////////////////
@@ -1168,7 +1317,7 @@ std::expected<std::shared_ptr<CHeightField const>, std::string> CHeightField::Ed
 	auto edited{ std::make_shared<CHeightField>() };
 
 	edited->m_nodes        = m_nodes;
-	edited->m_levelStarts  = m_levelStarts;
+	edited->m_pLayout      = m_pLayout;
 	edited->m_numLevels    = m_numLevels;
 	edited->m_spacing      = m_spacing;
 	edited->m_heightOffset = m_heightOffset;
@@ -1188,8 +1337,8 @@ std::expected<void, std::string> CHeightField::Replace(CHeightField const& befor
 	{
 		if (isOwn[index] == 0u)
 		{
-			m_nodes[index] = std::make_shared<SNode>(*m_nodes[index]);
-			isOwn[index]   = 1u;
+			m_nodes.Replace(index, std::make_shared<SNode>(*m_nodes[index]));
+			isOwn[index] = 1u;
 		}
 
 		return *m_nodes[index];
@@ -1208,7 +1357,7 @@ std::expected<void, std::string> CHeightField::Replace(CHeightField const& befor
 		fresh->coarserSides = old.coarserSides;
 		fresh->isLeaf       = old.isLeaf;
 
-		m_nodes[index] = std::move(fresh);
+		m_nodes.Replace(index, std::move(fresh));
 		isOwn[index]   = 1u;
 		isOther[index] = 1u;
 
@@ -1263,10 +1412,13 @@ std::expected<void, std::string> CHeightField::Replace(CHeightField const& befor
 		KeepOnce(others);
 		ownAll(others);
 
-		isWhole = isWhole && ForEachByLevel(others, [this](uint32_t const index)
+		std::vector<STileRows> otherRows(m_nodes.size());
+
+		isWhole = isWhole && ForEachByLevel(others, [&](uint32_t const index)
 		{
 			FindHeights(*m_nodes[index]);
 			FindError(*m_nodes[index]);
+			UpdateGaps(before, index, isOwn, otherRows);
 		});
 
 		if (isWhole)
@@ -1407,11 +1559,52 @@ uint32_t CHeightField::FindNode(uint32_t const level, Math::IVec2 const& place) 
 {
 	TGE_ASSERT(level < m_numLevels, "a terrain is asked for a node of a level it has not");
 
-	std::span const nodes{ std::span{ m_nodes }.subspan(m_levelStarts[level], m_levelStarts[level + 1u] - m_levelStarts[level]) };
-	auto const      placeOf = [](std::shared_ptr<SNode> const& pNode) { return std::pair{ pNode->tile.place.y, pNode->tile.place.x }; };
-	auto const      found{ std::ranges::lower_bound(nodes, std::pair{ place.y, place.x }, {}, placeOf) };
+	return FindNodeIn(*m_pLayout, level, place);
+}
 
-	return (found != nodes.end() && (*found)->tile.place == place) ? m_levelStarts[level] + static_cast<uint32_t>(found - nodes.begin()) : InvalidIndex;
+//////////////////////////////////////////////////////////////////////////
+uint32_t CHeightField::GetFirstRoot() const
+{
+	return m_pLayout->levelStarts[m_numLevels - 1u];
+}
+
+//////////////////////////////////////////////////////////////////////////
+uint32_t CHeightField::GetCoarserBeside(uint32_t const node, ESide const side) const
+{
+	return m_pLayout->coarserBesides[node][std::to_underlying(side)];
+}
+
+//////////////////////////////////////////////////////////////////////////
+bool CHeightField::HasSameTiles(CHeightField const& other) const
+{
+	auto const isCutAlike = [](SLayout const* const pOne, SLayout const* const pOther)
+	{
+		return pOne == pOther || (pOne != nullptr && pOther != nullptr && pOne->levelStarts == pOther->levelStarts && pOne->places == pOther->places && pOne->isLeaf == pOther->isLeaf);
+	};
+
+	return m_spacing == other.m_spacing && m_heightOffset == other.m_heightOffset && m_heightStep == other.m_heightStep && isCutAlike(m_pLayout.get(), other.m_pLayout.get());
+}
+
+//////////////////////////////////////////////////////////////////////////
+std::vector<uint32_t> CHeightField::FindUnshared(CHeightField const& other) const
+{
+	TGE_ASSERT(m_nodes.size() == other.m_nodes.size(), "two terrains of other tiles have no nodes at the same places");
+
+	std::vector<uint32_t> unshared;
+
+	for (uint32_t index{ 0u }; index < m_nodes.size(); ++index)
+	{
+		if (index % CNodeList::NodesPerChunk == 0u && m_nodes.SharesChunk(other.m_nodes, index / CNodeList::NodesPerChunk))
+		{
+			index += CNodeList::NodesPerChunk - 1u;
+		}
+		else if (m_nodes[index] != other.m_nodes[index])
+		{
+			unshared.emplace_back(index);
+		}
+	}
+
+	return unshared;
 }
 
 //////////////////////////////////////////////////////////////////////////
@@ -1470,14 +1663,14 @@ std::optional<SRayHit> CHeightField::Raycast(Math::SRay const& ray, float const 
 
 	auto const isFinite = [](Math::DVec3 const& way) { return Math::IsFinite(way.x) && Math::IsFinite(way.y) && Math::IsFinite(way.z); };
 
-	if (!m_nodes.empty() && isFinite(walk.origin) && isFinite(walk.direction) && walk.direction != Math::DVec3{ 0.0 })
+	if (m_nodes.size() > 0u && isFinite(walk.origin) && isFinite(walk.direction) && walk.direction != Math::DVec3{ 0.0 })
 	{
 		// From where it comes near the ground's heights: a ray straight down has no other end but its reach.
 		walk.span = Clip(SSpan{ .enter = 0.0, .leave = static_cast<double>(reach) }, walk.origin.y, walk.direction.y, -1.0,
 		                 static_cast<double>(std::numeric_limits<uint16_t>::max()) + 1.0);
 
 		std::array<uint32_t, MaxCoarsestNodes> coarsest{};
-		uint32_t const                         start{ m_levelStarts[m_numLevels - 1u] };
+		uint32_t const                         start{ GetFirstRoot() };
 
 		coarsest.fill(InvalidIndex);
 		std::ranges::iota(std::span{ coarsest }.first(m_nodes.size() - start), start);

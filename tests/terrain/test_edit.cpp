@@ -4,7 +4,9 @@
 #include <tge/terrain/grid.hpp>
 #include <tge/terrain/height_field.hpp>
 #include <tge/terrain/kinds.hpp>
+#include <tge/terrain/level_gaps.hpp>
 #include <tge/terrain/node.hpp>
+#include <tge/terrain/node_list.hpp>
 #include <tge/terrain/terrain_data.hpp>
 #include <tge/threading/job_group.hpp>
 
@@ -31,10 +33,12 @@ bool IsTheSame(SNode const& one, SNode const& other)
 	auto const isSameNormal = [](SPackedNormal const& a, SPackedNormal const& b) { return a.x == b.x && a.z == b.z; };
 	auto const isSamePatch  = [](SPatch const& a, SPatch const& b)
 	{
-		return a.lowest == b.lowest && a.highest == b.highest && a.hasHoles == b.hasHoles && a.isEmpty == b.isEmpty;
+		return a.lowest == b.lowest && a.highest == b.highest && a.hasHoles == b.hasHoles && a.isEmpty == b.isEmpty && a.kinds == b.kinds;
 	};
 
-	return one.tile == other.tile && std::ranges::equal(one.normals, other.normals, isSameNormal) && std::ranges::equal(one.patches, other.patches, isSamePatch)
+	bool const hasSameGaps{ (one.pGaps == nullptr || other.pGaps == nullptr) ? one.pGaps == other.pGaps : *one.pGaps == *other.pGaps };
+
+	return hasSameGaps && one.tile == other.tile && std::ranges::equal(one.normals, other.normals, isSameNormal) && std::ranges::equal(one.patches, other.patches, isSamePatch)
 	    && one.children == other.children && one.parent == other.parent && one.lowest == other.lowest && one.highest == other.highest && one.error == other.error
 	    && one.coarserSides == other.coarserSides && one.givenEdges == other.givenEdges && one.isLeaf == other.isLeaf;
 }
@@ -223,6 +227,67 @@ TEST(TerrainEdit, ItSharesEveryNodeThatStaysAsItIs)
 
 		EXPECT_EQ(before->SharesNode(**after, i), !isUnder) << tile.place.x << ", " << tile.place.y << " of level " << tile.level;
 	}
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Of more nodes than a chunk of the list has. The field before stays as it was, though the two have most chunks in common.
+// Negative controls: CNodeList::Replace without a chunk of its own; FindUnshared that takes the last node of a chunk for all of it.
+TEST(TerrainEdit, WhatTwoFieldsDoNotShareIsFoundAndTheOneBeforeStays)
+{
+	std::vector<STilePlace> places;
+
+	for (int32_t i{ 0 }; i < 400; ++i)
+	{
+		places.emplace_back(Math::IVec2{ i % 20 - 10, i / 20 - 10 }, 0u);
+	}
+
+	STerrainData                              data{ MakeTerrain(GetHills, places) };
+	STerrainData const                        old{ data };
+	std::shared_ptr<CHeightField const> const before{ MakeField(data) };
+	auto const                                after{ before->Edit(Apply(data, SDab{ .centre = Math::IVec2{ 300, -200 }, .radius = 90, .lift = 700 })) };
+	ASSERT_TRUE(after.has_value()) << after.error();
+	ASSERT_GT(before->GetNodes().size(), 2u * CNodeList::NodesPerChunk);
+
+	std::vector<uint32_t> unshared;
+
+	for (uint32_t i{ 0u }; i < before->GetNodes().size(); ++i)
+	{
+		if (!before->SharesNode(**after, i))
+		{
+			unshared.emplace_back(i);
+		}
+	}
+
+	EXPECT_FALSE(unshared.empty());
+	EXPECT_LT(unshared.size(), 30u);
+	EXPECT_EQ((*after)->FindUnshared(*before), unshared);
+	EXPECT_TRUE(before->FindUnshared(*before).empty());
+	EXPECT_EQ(CountDifferent(*before, *MakeField(old)), 0u);
+	EXPECT_EQ(CountDifferent(**after, *MakeField(data)), 0u);
+}
+
+//////////////////////////////////////////////////////////////////////////
+TEST(TerrainEdit, TheTilesAreTheSameWhateverTheirHeightsAre)
+{
+	std::shared_ptr<CHeightField const> const field{ MakeField(MakeTerrain(GetHills, GetTwoSizes())) };
+
+	STerrainData fewer{ MakeTerrain(GetHills, GetTwoSizes()) };
+	fewer.tiles.pop_back();
+
+	STerrainData finer{ MakeTerrain(GetHills, GetTwoSizes()) };
+	finer.heightStep *= 0.5f;
+
+	STerrainData elsewhere{ MakeTerrain(GetHills, GetTwoSizes()) };
+
+	for (STile& tile : elsewhere.tiles)
+	{
+		tile.place += 8 >> tile.level;
+	}
+
+	EXPECT_TRUE(field->HasSameTiles(*MakeField(MakeTerrain(GetRamp, GetTwoSizes()))));
+	EXPECT_FALSE(field->HasSameTiles(*MakeField(std::move(fewer))));
+	EXPECT_FALSE(field->HasSameTiles(*MakeField(std::move(finer))));
+	EXPECT_FALSE(field->HasSameTiles(*MakeField(std::move(elsewhere))));
 }
 
 //////////////////////////////////////////////////////////////////////////
