@@ -17,12 +17,16 @@ add_executable(TgeCoreUnitTests
 	test_guid.cpp
 	test_hash_name.cpp
 	test_intersection.cpp
+	test_json.cpp
 	test_ktx2_format.cpp
 	test_normal_matrix.cpp
+	test_reflection.cpp
+	test_serialization.cpp
 	test_vertex_packing.cpp
 	test_transform_decompose.cpp
 	test_command_args.cpp
 	test_command_registry.cpp
+	test_descriptions.cpp
 	test_module_graph.cpp
 	test_mpsc_queue.cpp
 	test_verify.cpp
@@ -67,6 +71,9 @@ target_link_libraries(TgeCoreUnitTests
 		Tge::Command
 		Tge::Logging
 		Tge::Lifecycle
+		Tge::Json
+		Tge::Serialization
+		Tge::Water
 		Tge::Wind
 )
 

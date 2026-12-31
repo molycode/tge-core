@@ -593,6 +593,56 @@ target_link_libraries(TgeGeometry
 )
 
 # ============================================================================
+# TgeJson (STATIC - JSON as a tree of nodes: reading a text strictly, and setting one in lines)
+# ============================================================================
+file(GLOB TgeJson_FILES CONFIGURE_DEPENDS
+	private/json/*.cpp
+	private/json/*.hpp
+	public/tge/json/*.hpp
+)
+
+add_library(TgeJson STATIC ${TgeJson_FILES})
+add_library(Tge::Json ALIAS TgeJson)
+
+target_link_libraries(TgeJson
+	PUBLIC Tge::Base
+)
+
+# ============================================================================
+# TgeReflection (STATIC - what a type says of itself, checked by the compiler and there as data at run time)
+# ============================================================================
+file(GLOB TgeReflection_FILES CONFIGURE_DEPENDS
+	private/reflection/*.cpp
+	public/tge/reflection/*.hpp
+)
+
+add_library(TgeReflection STATIC ${TgeReflection_FILES})
+add_library(Tge::Reflection ALIAS TgeReflection)
+
+target_link_libraries(TgeReflection
+	PUBLIC Tge::Math
+)
+
+# ============================================================================
+# TgeSerialization (STATIC - described types as JSON files, by one set of rules)
+# ============================================================================
+file(GLOB TgeSerialization_FILES CONFIGURE_DEPENDS
+	private/serialization/*.cpp
+	private/serialization/*.hpp
+	public/tge/serialization/*.hpp
+)
+
+add_library(TgeSerialization STATIC ${TgeSerialization_FILES})
+add_library(Tge::Serialization ALIAS TgeSerialization)
+
+target_link_libraries(TgeSerialization
+	PUBLIC
+		Tge::Json
+		Tge::Logging
+		Tge::Reflection
+)
+
+# ============================================================================
 # TgeMaterial (INTERFACE - header-only material vocabulary)
 # ============================================================================
 file(GLOB TgeMaterial_HEADERS CONFIGURE_DEPENDS
@@ -605,7 +655,9 @@ add_library(Tge::Material ALIAS TgeMaterial)
 target_sources(TgeMaterial PRIVATE ${TgeMaterial_HEADERS})
 
 target_link_libraries(TgeMaterial
-	INTERFACE Tge::Math
+	INTERFACE
+		Tge::Math
+		Tge::Reflection
 )
 
 # ============================================================================
@@ -636,7 +688,9 @@ add_library(TgeLight STATIC ${TgeLight_FILES})
 add_library(Tge::Light ALIAS TgeLight)
 
 target_link_libraries(TgeLight
-	PUBLIC Tge::Math
+	PUBLIC
+		Tge::Math
+		Tge::Reflection
 )
 
 # ============================================================================
@@ -652,7 +706,9 @@ add_library(Tge::Probe ALIAS TgeProbe)
 target_sources(TgeProbe PRIVATE ${TgeProbe_HEADERS})
 
 target_link_libraries(TgeProbe
-	INTERFACE Tge::Math
+	INTERFACE
+		Tge::Math
+		Tge::Reflection
 )
 
 # ============================================================================
@@ -668,7 +724,9 @@ add_library(Tge::Particles ALIAS TgeParticles)
 target_sources(TgeParticles PRIVATE ${TgeParticles_HEADERS})
 
 target_link_libraries(TgeParticles
-	INTERFACE Tge::Base
+	INTERFACE
+		Tge::Base
+		Tge::Reflection
 )
 
 # ============================================================================
@@ -683,7 +741,9 @@ add_library(TgeWind STATIC ${TgeWind_FILES})
 add_library(Tge::Wind ALIAS TgeWind)
 
 target_link_libraries(TgeWind
-	PUBLIC Tge::Math
+	PUBLIC
+		Tge::Math
+		Tge::Reflection
 )
 
 # ============================================================================
@@ -701,6 +761,7 @@ add_library(Tge::Water ALIAS TgeWater)
 target_link_libraries(TgeWater
 	PUBLIC
 		Tge::Math
+		Tge::Reflection
 		Tge::Wind
 )
 
@@ -737,7 +798,9 @@ add_library(Tge::Exposure ALIAS TgeExposure)
 target_sources(TgeExposure PRIVATE ${TgeExposure_HEADERS})
 
 target_link_libraries(TgeExposure
-	INTERFACE Tge::Math
+	INTERFACE
+		Tge::Math
+		Tge::Reflection
 )
 
 # ============================================================================
@@ -792,6 +855,7 @@ target_link_libraries(TgeModel
 		Tge::Probe
 		Tge::Particles
 		Tge::Material
+		Tge::Reflection
 )
 
 # ============================================================================
@@ -811,6 +875,7 @@ target_link_libraries(TgeCore INTERFACE
 	Tge::Profiling
 	Tge::Module
 	Tge::Geometry
+	Tge::Reflection
 	Tge::Material
 	Tge::Entity
 	Tge::Light
@@ -833,6 +898,7 @@ endif()
 # TgeProcess too: it is built on Linux and Windows only, which the umbrella cannot assume.
 # TgeWater too: only a world with a sea has a use for it.
 # TgeTerrain likewise.
+# TgeJson and TgeSerialization too: a program that reads no such file has no use for them.
 
 # ============================================================================
 # TgeTesting (INTERFACE - the harness every module's tests sit on)
@@ -858,7 +924,7 @@ if(TGE_CORE_TESTING)
 	target_sources(TgeTesting PRIVATE ${TgeTesting_HEADERS})
 
 	target_link_libraries(TgeTesting
-		INTERFACE Tge::Base Tge::Logging GTest::gtest
+		INTERFACE Tge::Base Tge::Logging Tge::Reflection GTest::gtest
 	)
 endif()
 

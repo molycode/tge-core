@@ -442,10 +442,8 @@ in turn gates Scene and Animation, and it is the interface half that gates them:
 Vulkan backend: it builds its surface from `Surface::SNativeWindow`, which `WindowRender` attaches.
 
 *Cost is shaped by each implementation's third-party links.* Animation links only `Tge::` targets and was the
-true repeat of the Events pattern; Scene proved to have one vendored library after all — its serializer's
-nlohmann/json, reached through the shared `external/` by an absolute path. It resolves that through its own
-`TGE_SCENE_EXTERNAL_ROOT` now, under a copy the module owns and no consumer overrides. Both are packaged,
-implementation included. Window adds `glfw`, resolvable as a system
+true repeat of the Events pattern; Scene had one vendored library, its serializer's nlohmann/json, until Core's own
+`Tge::Serialization` took its place (2026-12-31). Both are packaged, implementation included. Window adds `glfw`, resolvable as a system
 package — but only the system branch is exportable, because a FetchContent'd glfw is a real target that
 belongs to no export set. The Asset Loader and the Renderer were the hard ones: their **private** targets link vendored
 libraries, and a module repository cannot stand alone until that half is packaged too. Each vendored library

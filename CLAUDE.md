@@ -7,7 +7,7 @@
 
 Design documents in `docs/`: `modular-architecture.md` (the pool's charter), `run-contexts.md`, `web-platform.md`
 (the web as a platform: what lives in Core and what in each module), `water.md` (a sea's waves: the formulas as
-implemented and where their sources misprint them), `terrain.md` (a terrain's tiles, levels and what a file must keep to), `wind.md` (how the wind blows at a place, and where its numbers come from) and `known-limitations.md` (what is open).
+implemented and where their sources misprint them), `terrain.md` (a terrain's tiles, levels and what a file must keep to), `wind.md` (how the wind blows at a place, and where its numbers come from), `reflection.md` (how a type is described once for files and panels, and the rules every file is read by) and `known-limitations.md` (what is open).
 
 ### Namespace Structure
 All types live under `Tge::` with feature-based sub-namespaces:
@@ -35,6 +35,9 @@ All types live under `Tge::` with feature-based sub-namespaces:
 - `Tge::UiDraw::` - UI draw-list vocabulary (SUiVertex, SUiDrawCommand, SUiDrawList, SUiDrawData, UiTextureHandle)
 - `Tge::Model::` - Model vocabulary: meshes, materials, textures, nodes, skins and animation clips (SModelData, SMeshData, STextureData, SAnimation)
 - `Tge::Assets::` - The asset-provider contract, its content roots and the provider's identity (IAssetProvider, gAssetProvider, gSettings, gModuleId, SAssetGuid, SImage)
+- `Tge::Reflection::` - What a type says of itself, once and beside it: checked by the compiler, and data at run time (SDescription, SField, GetTypeInfo, AreEqual, FindFault)
+- `Tge::Json::` - A JSON text as nodes, read strictly and set in lines (CDocument, SNode, Print)
+- `Tge::Serialization::` - Described types from and to files, by one set of rules (SFormat, ReadText, WriteText, LogIssues)
 - `Tge::Profiling::` - Profiling markers and the backend hook wiring (CScopedPlotMs, RegisterHooks)
 
 ### Include Paths
@@ -65,20 +68,23 @@ All public headers use `<tge/...>` prefix:
 | TgeEvents | STATIC | TgeEventsPublic | The dispatcher and the module that drains its queue |
 | TgeAssetsPublic | STATIC | TgeModule, TgeModel | The asset-provider contract, `gAssetProvider`, `gSettings` and the identity its provider reports |
 | TgeGeometry | INTERFACE | TgeMath | Mesh vocabulary shared by producers (loaders) and consumers (renderers) |
-| TgeMaterial | INTERFACE | TgeMath | Material vocabulary shared by producers and consumers |
+| TgeReflection | STATIC | TgeMath | What a type says of itself: its description, the compiler's checks and the run-time view (`docs/reflection.md`) |
+| TgeJson | STATIC | TgeBase | JSON as a tree of nodes; outside TgeCore, linked by name |
+| TgeSerialization | STATIC | TgeJson, TgeReflection, TgeLogging | Described types from and to JSON files; outside TgeCore, linked by name |
+| TgeMaterial | INTERFACE | TgeMath, TgeReflection | Material vocabulary shared by producers and consumers |
 | TgeEntity | INTERFACE | TgeBase | Entity-handle vocabulary shared by a scene and whatever animates it |
-| TgeLight | STATIC | TgeMath | Punctual-light vocabulary shared by producers (loaders) and consumers (renderers), and how a light flickers at a time |
-| TgeProbe | INTERFACE | TgeMath | Probe-adjustment vocabulary shared by producers (loaders, scenes) and consumers (renderers) |
-| TgeParticles | INTERFACE | TgeBase | Particle-emitter vocabulary shared by producers (loaders, scenes) and consumers (renderers) |
-| TgeWind | STATIC | TgeMath | The world's wind and its gusts at a place and a time (`docs/wind.md`), shared by scenes, renderers and whatever else moves in it |
-| TgeWater | STATIC | TgeMath, TgeWind | A sea's waves and their height at a place (`docs/water.md`); outside TgeCore, linked by name |
+| TgeLight | STATIC | TgeMath, TgeReflection | Punctual-light vocabulary shared by producers (loaders) and consumers (renderers), and how a light flickers at a time |
+| TgeProbe | INTERFACE | TgeMath, TgeReflection | Probe-adjustment vocabulary shared by producers (loaders, scenes) and consumers (renderers) |
+| TgeParticles | INTERFACE | TgeBase, TgeReflection | Particle-emitter vocabulary shared by producers (loaders, scenes) and consumers (renderers) |
+| TgeWind | STATIC | TgeMath, TgeReflection | The world's wind and its gusts at a place and a time (`docs/wind.md`), shared by scenes, renderers and whatever else moves in it |
+| TgeWater | STATIC | TgeMath, TgeWind, TgeReflection | A sea's waves and their height at a place (`docs/water.md`); outside TgeCore, linked by name |
 | TgeTerrain | STATIC | TgeMath, TgeThreading | A terrain's ground, its coarser levels and its height at a place (`docs/terrain.md`); outside TgeCore, linked by name |
-| TgeExposure | INTERFACE | TgeMath | Exposure-curve vocabulary shared by a renderer and whatever serializes it |
+| TgeExposure | INTERFACE | TgeMath, TgeReflection | Exposure-curve vocabulary shared by a renderer and whatever serializes it |
 | TgeSurface | INTERFACE | TgeBase | Native-window vocabulary shared by a window library and whatever presents to its windows |
 | TgeUiDraw | INTERFACE | TgeMath | UI draw-list vocabulary a UI produces and a renderer draws |
-| TgeModel | INTERFACE | TgeMath, TgeGeometry, TgeLight, TgeProbe, TgeParticles, TgeMaterial | Model vocabulary an asset loader produces and a renderer, scene and animation system consume |
+| TgeModel | INTERFACE | TgeMath, TgeGeometry, TgeLight, TgeProbe, TgeParticles, TgeMaterial, TgeReflection | Model vocabulary an asset loader produces and a renderer, scene and animation system consume |
 | TgeTesting | INTERFACE | TgeBase, TgeLogging, GTest::gtest | Test harness (`CExpectedLogErrors`, `CExpectedLog`); behind `TGE_CORE_TESTING`, own export set |
-| TgeCore | INTERFACE | the vocabulary and infrastructure above | Convenience all-in-one; not Lifecycle, the Events or Assets halves, Process, Water, Terrain or Testing |
+| TgeCore | INTERFACE | the vocabulary and infrastructure above | Convenience all-in-one; not Lifecycle, the Events or Assets halves, Process, Water, Terrain, Json, Serialization or Testing |
 
 `TgeGeometry`, `TgeMaterial`, `TgeEntity`, `TgeLight`, `TgeProbe`, `TgeParticles`, `TgeExposure`, `TgeSurface`, `TgeUiDraw` and `TgeModel` are engine-domain vocabulary rather than general
 infrastructure. They live here because their producers and consumers embed these types **by value**, so they

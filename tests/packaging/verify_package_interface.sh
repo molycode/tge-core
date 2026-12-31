@@ -219,6 +219,9 @@ for artifact in lib/cmake/TgeCore/TgeCoreConfig.cmake \
                 lib/libTgeIO.a \
                 lib/libTgeProcess.a \
                 lib/libTgeWind.a \
+                lib/libTgeJson.a \
+                lib/libTgeReflection.a \
+                lib/libTgeSerialization.a \
                 lib/libTgeWater.a \
                 lib/libTgeTerrain.a \
                 lib/libTgeCommand.a \

@@ -32,6 +32,9 @@ set(tgeCoreTargets
 	TgeEvents
 	TgeAssetsPublic
 	TgeGeometry
+	TgeJson
+	TgeReflection
+	TgeSerialization
 	TgeMaterial
 	TgeEntity
 	TgeLight
@@ -64,6 +67,9 @@ install(TARGETS
 		TgeEvents
 		TgeAssetsPublic
 		TgeGeometry
+		TgeJson
+		TgeReflection
+		TgeSerialization
 		TgeMaterial
 		TgeEntity
 		TgeLight
