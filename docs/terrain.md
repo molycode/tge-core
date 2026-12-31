@@ -55,7 +55,7 @@ On all cores, and the same bit for bit whatever their number; in a job that is c
 A field never changes once it is made. `Edit` makes another of it with some of its tiles replaced, and the two **share every node that stays as it is** (`SharesNode`).
 
 - **It is the field that `Initialize` would make of all the tiles, bit for bit**, so nothing depends on how a ground came about. The new nodes are the tiles, all those over them, a neighbour whose normals at the shared edge go by a changed sample, and a finer tile beside a coarser one that changed.
-- **What has changed is a comparison of numbers** (`SNode::edition`, `FindUnshared`), chunk by chunk of 256 nodes, so that it costs little however large the ground is: an edit gives its nodes one that no other ground has, and it goes with the node into whichever field has it; how it is cut into tiles, all fields made of one share (`HasSameTiles`). For whoever draws it, and **an undo step is the field from before**: it keeps the replaced nodes and no more. Another thread may go on reading the old one.
+- **What has changed is a comparison of numbers** (`SNode::edition`, `FindUnshared`), chunk by chunk of 256 nodes, so that it costs little however large the ground is: an edit gives its nodes one that no other ground has, and it goes with the node into whichever field has it; how it is cut into tiles, all fields made of one share (`HasSameTiles`). For whoever draws it, and for an undo step, which is the nodes from before (`GetNodeAt`) and no more. Another thread may go on reading the old one.
 - Samples that tiles share have to agree, as at load: whoever changes one at an edge hands in every tile that has it. The tiles stay the ones they are, of the same places and sizes.
 - `GetTile` gives a tile as it was before its edge beside a coarser one was straightened, and `GetData` all of them, for a file.
 - A change within one tile takes 0.9 ms on 2,000 nodes and 1.1 on 30,880, gcc -O3.
@@ -73,7 +73,8 @@ once a frame. What is wanted by nobody stays until its room is needed, 256 MiB u
 - **What was saved is the source's from then on** (`SetSource`): its nodes keep the editions they have, so nothing is written anew for it, and what was edited since is an edit still.
 - **Whatever goes over all of a ground reads the rest of it first** (`ReadMissingGround`), and takes as much memory as the ground is large.
 - **A stream that several hold is made by `MakeTerrainStream`**, which ends it with the last of them.
-- What cannot be read is told of once, and stays coarser.
+- What cannot be read is told of once, and stays coarser with all that lies under it (`WantsUnreadable`): whoever waits for it goes on without it.
+- **Two streams of one file have the same ground**: the file says of each node what it holds (`STerrainIndex::contents`), and the nodes have that for their editions, samples or not.
 
 ## Kinds of ground
 
