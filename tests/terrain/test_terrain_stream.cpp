@@ -177,7 +177,7 @@ TEST_F(CTerrainStreamTest, AnAnswerSaysHowFarOffTheFinestGroundMayBe)
 }
 
 //////////////////////////////////////////////////////////////////////////
-// Negative control: MakeRoom that lets go of nothing.
+// Negative controls: MakeRoom that lets go of nothing; of the patches too.
 TEST_F(CTerrainStreamTest, AFlightOverAllOfItTakesNoMoreThanItsRoom)
 {
 	constexpr size_t Room{ 12u * MiB };
@@ -195,6 +195,12 @@ TEST_F(CTerrainStreamTest, AFlightOverAllOfItTakesNoMoreThanItsRoom)
 	uint64_t const numRead{ m_stream.GetStats().numReadEver };
 	Look(Math::Vec2{ 480.0f, 240.0f }, 30.0f);
 	EXPECT_EQ(m_stream.GetStats().numReadEver, numRead) << "what is there is not read again";
+
+	// What went first is known still by its patches, as a card draws it from its own memory.
+	uint32_t const first{ pWhole->FindNode(0u, Math::IVec2{ -TilesPerSide / 2, -TilesPerSide / 4 }) };
+	SNode const&   gone{ m_stream.GetField()->GetNode(first) };
+	ASSERT_FALSE(HasSamples(gone));
+	EXPECT_TRUE(std::ranges::equal(gone.patches, pWhole->GetNode(first).patches, [](SPatch const& one, SPatch const& other) { return one.lowest == other.lowest && one.highest == other.highest; }));
 }
 
 //////////////////////////////////////////////////////////////////////////

@@ -15,7 +15,7 @@ namespace Tge::Terrain
 struct SLevelGaps;
 
 // A tile of the terrain's file, or one made of every second sample of the four beneath it. Without its samples (HasSamples) it says of itself its place, its bounds, its error
-// and its links, and no more.
+// and its links, and of its patches what was known when they were there last: before that, that they may have ground anywhere within its bounds.
 struct SNode final
 {
 	STile                              tile;      // where one beneath it is missing, so are its quads

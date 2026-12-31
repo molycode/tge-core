@@ -56,6 +56,9 @@ public:
 	// Whether all that a user wants is there, but for what cannot be read.
 	bool HasAll(uint32_t user) const;
 
+	// Whether a family is one that the source could not say anything of.
+	bool IsUnreadable(uint32_t family) const { return !m_families.empty() && m_families[family].isUnreadable; }
+
 	// Makes an Edit of one of its fields the ground, or one from before an Edit: the nodes that are other ground than now. They stay until they are the source's again.
 	void Take(CHeightField const& edited);
 	// The nodes that are other ground than the source's.

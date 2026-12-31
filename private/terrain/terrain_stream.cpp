@@ -42,6 +42,26 @@ size_t GetNumBytes(SNode const& node)
 }
 
 //////////////////////////////////////////////////////////////////////////
+std::shared_ptr<SNode> CopyWithoutSamples(SNode const& node)
+{
+	auto pNode{ std::make_shared<SNode>() };
+
+	pNode->tile.place   = node.tile.place;
+	pNode->tile.level   = node.tile.level;
+	pNode->edition      = node.edition;
+	pNode->patches      = node.patches;
+	pNode->children     = node.children;
+	pNode->parent       = node.parent;
+	pNode->lowest       = node.lowest;
+	pNode->highest      = node.highest;
+	pNode->error        = node.error;
+	pNode->coarserSides = node.coarserSides;
+	pNode->isLeaf       = node.isLeaf;
+
+	return pNode;
+}
+
+//////////////////////////////////////////////////////////////////////////
 size_t GetNumBytes(std::span<SNodeAt const> const nodes)
 {
 	return std::ranges::fold_left(nodes, size_t{ 0u }, [](size_t const sum, SNodeAt const& at) { return sum + GetNumBytes(*at.pNode); });
@@ -452,7 +472,7 @@ void CTerrainStream::MakeRoom(std::vector<SNodeAt>& outNodes)
 				{
 					TGE_ASSERT(!m_families[node].isThere, "ground goes before the finer ground under it");
 					m_stats.numBytes -= GetNumBytes(m_pField->GetNode(node));
-					outNodes.emplace_back(m_pShared->pIndex->GetNodeAt(node));
+					outNodes.emplace_back(node, CopyWithoutSamples(m_pField->GetNode(node)));
 				}
 
 				m_families[family].isThere = false;

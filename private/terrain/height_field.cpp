@@ -745,6 +745,7 @@ std::expected<void, std::string> CHeightField::Initialize(STerrainIndex const& i
 			m_nodes[i]->lowest  = index.nodes[i].lowest;
 			m_nodes[i]->highest = index.nodes[i].highest;
 			m_nodes[i]->error   = index.nodes[i].error;
+			m_nodes[i]->patches.fill(SPatch{ .lowest = index.nodes[i].lowest, .highest = index.nodes[i].highest, .hasHoles = false, .isEmpty = false });
 		}
 
 		FindBounds();
