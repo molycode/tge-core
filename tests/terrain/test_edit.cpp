@@ -1,10 +1,12 @@
 #include "ground.hpp"
 
+#include <tge/init/init.hpp>
 #include <tge/terrain/grid.hpp>
 #include <tge/terrain/height_field.hpp>
 #include <tge/terrain/kinds.hpp>
 #include <tge/terrain/node.hpp>
 #include <tge/terrain/terrain_data.hpp>
+#include <tge/threading/job_group.hpp>
 
 #include <gtest/gtest.h>
 
@@ -165,7 +167,7 @@ TEST(TerrainEdit, AnEditedFieldIsTheOneMadeAnewOfTheSameTiles)
 
 //////////////////////////////////////////////////////////////////////////
 // Only the row next to the edge changes, so that the tile beyond it is not among the edited ones, and its normals along the edge do all the same.
-// Negative control: Replace without HasOtherSlopeBeside.
+// Negative control: FindLeaning without the nodes beside.
 TEST(TerrainEdit, ANeighboursEdgeLeansByWhatChangesBesideIt)
 {
 	STerrainData                              data{ MakeTerrain(GetHills, GetTwoSizes()) };
@@ -180,18 +182,24 @@ TEST(TerrainEdit, ANeighboursEdgeLeansByWhatChangesBesideIt)
 
 //////////////////////////////////////////////////////////////////////////
 // Where the finer tile has a hole at the edge the coarser one alone says how high it is there, and may change alone.
-// Negative control: Replace without what it straightens anew.
+// Negative controls: Replace without what it straightens anew, and without the heights of those.
 TEST(TerrainEdit, BesideAHoleAFinerEdgeFollowsTheCoarserTile)
 {
 	STerrainData data{ MakeTerrain(GetHills, GetTwoSizes()) };
-	Apply(data, SDab{ .centre = Math::IVec2{ 4, 64 }, .radius = 5, .cuts = true });
+
+	// The two quads round one sample of the edge: those beside it have ground, and lie between it and the next.
+	auto const finer{ std::ranges::find_if(data.tiles, [](STile const& tile) { return tile.level == 0u && tile.place == Math::IVec2{ 0, 0 }; }) };
+	ASSERT_NE(finer, data.tiles.end());
+	finer->holes.assign(HoleWordsPerTile, 0u);
+	finer->holes[63u * HoleWordsPerRow] = 1u;
+	finer->holes[64u * HoleWordsPerRow] = 1u;
 
 	auto const coarser{ std::ranges::find_if(data.tiles, [](STile const& tile) { return tile.level == 1u && tile.place == Math::IVec2{ -1, 0 }; }) };
 	ASSERT_NE(coarser, data.tiles.end());
 	ASSERT_TRUE(coarser->holes.empty());
 
 	std::shared_ptr<CHeightField const> const before{ MakeField(data) };
-	coarser->heights[32u * SamplesPerSide + QuadsPerTile] += 300u;
+	coarser->heights[32u * SamplesPerSide + QuadsPerTile] += 9'000u;  // over all of the ground beside it
 
 	auto const after{ before->Edit({ *coarser }) };
 	ASSERT_TRUE(after.has_value()) << after.error();
@@ -215,6 +223,87 @@ TEST(TerrainEdit, ItSharesEveryNodeThatStaysAsItIs)
 
 		EXPECT_EQ(before->SharesNode(**after, i), !isUnder) << tile.place.x << ", " << tile.place.y << " of level " << tile.level;
 	}
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Half of it of tiles twice the size, and each level but the last of far more nodes than a thread takes at once.
+// Negative controls: ForEach in place of each ForEachByLevel, which hands out all levels at once.
+TEST(TerrainEdit, ManyThreadsMakeTheGroundThatOneMakes)
+{
+	std::vector<STilePlace> places;
+
+	for (int32_t i{ 0 }; i < 16 * 8; ++i)
+	{
+		places.emplace_back(Math::IVec2{ i % 8, i / 8 - 8 }, 0u);
+	}
+
+	for (int32_t i{ 0 }; i < 8 * 4; ++i)
+	{
+		places.emplace_back(Math::IVec2{ i % 4 - 4, i / 4 - 4 }, 1u);
+	}
+
+	STerrainData data{ MakeTerrain(GetHills, places) };
+	Apply(data, SDab{ .centre = Math::IVec2{ 100, 90 }, .radius = 240, .cuts = true });
+
+	STerrainData             after{ data };
+	std::vector<STile> const changed{ Apply(after, SDab{ .centre = Math::IVec2{ 5, 250 }, .radius = 700, .lift = 400, .kind = 3u }) };
+	ASSERT_GT(changed.size(), 64u);
+
+	std::shared_ptr<CHeightField const> const byOne{ MakeField(data) };
+	auto const                                editedByOne{ byOne->Edit(std::vector<STile>{ changed }) };
+	ASSERT_TRUE(editedByOne.has_value()) << editedByOne.error();
+
+	Tge::Initialize();
+
+	{
+		std::shared_ptr<CHeightField const> const byMany{ MakeField(data) };
+		auto const                                editedByMany{ byMany->Edit(std::vector<STile>{ changed }) };
+
+		EXPECT_EQ(CountDifferent(*byMany, *byOne), 0u);
+		EXPECT_TRUE(editedByMany.has_value() && CountDifferent(**editedByMany, **editedByOne) == 0u);
+	}
+
+	Tge::Terminate();
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Whose passes leave out what no thread has begun, but for one of so few nodes that it goes to none.
+// Negative controls: ForEach that says it is whole; AddParents that does not ask.
+TEST(TerrainEdit, NoGroundIsMadeInAJobThatWasCalledOff)
+{
+	std::vector<STilePlace> places;
+
+	for (int32_t i{ 0 }; i < 8 * 8; ++i)
+	{
+		places.emplace_back(Math::IVec2{ i % 8, i / 8 }, 0u);
+	}
+
+	Tge::Initialize();
+
+	for (std::vector<STilePlace> const& ground : { places, std::vector<STilePlace>{ { Math::IVec2{ 0, 0 }, 0u }, { Math::IVec2{ 1, 0 }, 1u } } })
+	{
+		STerrainData                              data{ MakeTerrain(GetHills, ground) };
+		std::shared_ptr<CHeightField const> const before{ MakeField(data) };
+		std::vector<STile>                        changed{ Apply(data, SDab{ .centre = Math::IVec2{ 500, 500 }, .radius = 800, .lift = 400 }) };
+		CHeightField                              field;
+		bool                                      isMade{ true };
+		bool                                      isEdited{ true };
+
+		Threading::CJobGroup jobs;
+		jobs.SubmitJob([&]
+		{
+			jobs.Cancel();
+			isMade   = field.Initialize(std::move(data)).has_value();
+			isEdited = before->Edit(std::move(changed)).has_value();
+		});
+		jobs.Wait();
+
+		EXPECT_FALSE(isMade);
+		EXPECT_TRUE(field.GetNodes().empty());
+		EXPECT_FALSE(isEdited);
+	}
+
+	Tge::Terminate();
 }
 
 //////////////////////////////////////////////////////////////////////////

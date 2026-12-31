@@ -29,6 +29,8 @@ height never disagree by more than a coarser level's error.
 
 ## Made of it at load
 
+On all cores, and the same bit for bit whatever their number; in a job that is cancelled meanwhile it is refused, as an edit is. 292 nodes in 7 ms, 457 in 15 and 30,880 in 340 (gcc -O3, 32 threads).
+
 - **Coarser levels** up to one of four tiles at most, all of one size. They take every second sample and no mean: a level that melts into the
   next moves each odd vertex to the even one before it, and stands exactly on it at the end.
 - **Edges beside a coarser tile are straightened**: a finer tile's odd samples there are put between the ones they share, or the ground had a step.
@@ -49,7 +51,7 @@ A field never changes once it is made. `Edit` makes another of it with some of i
 - **What has changed is a comparison of pointers**, for whoever draws it, and **an undo step is the field from before**: it keeps the replaced nodes and no more. Another thread may go on reading the old one.
 - Samples that tiles share have to agree, as at load: whoever changes one at an edge hands in every tile that has it. The tiles stay the ones they are, of the same places and sizes.
 - `GetTile` gives a tile as it was before its edge beside a coarser one was straightened, and `GetData` all of them, for a file.
-- A change within one tile takes 0.5 ms on the island (292 nodes) and 0.9 on Caldera (457), clang -O3; made anew they take 22 and 50.
+- A change within one tile takes 0.5 ms on the island (292 nodes), 0.9 on Caldera (457) and 2.0 on 30,880 nodes, gcc -O3.
 
 ## Kinds of ground
 
@@ -72,4 +74,4 @@ two triangles round the same height each its own way, and a ray may pass both. I
 
 ## Cost
 
-A node is 33 KiB of heights, as much of normals, and as much of kinds where it has other than kind 0.
+A node is 33 KiB of heights, as much of normals, and as much of kinds where it has other than kind 0: 1.9 GiB for 30,880 of one kind, some 15 % more as the heap rounds them up.

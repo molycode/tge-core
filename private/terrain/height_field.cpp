@@ -6,6 +6,8 @@
 #include <tge/terrain/holes.hpp>
 #include <tge/terrain/side.hpp>
 #include <tge/terrain/terrain_data.hpp>
+#include <tge/threading/job_group.hpp>
+#include <tge/threading/parallel_for.hpp>
 
 #include <algorithm>
 #include <array>
@@ -16,6 +18,8 @@
 #include <limits>
 #include <numeric>
 #include <ranges>
+#include <string>
+#include <string_view>
 #include <tuple>
 #include <utility>
 
@@ -31,6 +35,11 @@ constexpr uint16_t NoGround{ std::numeric_limits<uint16_t>::max() };
 
 // A float holds each whole number up to here, and so each sample's place in steps.
 constexpr int64_t MaxSteps{ 1 << 24 };
+
+// What a node's work takes makes up for handing it to a thread from some four on.
+constexpr uint32_t NodesPerJob{ 4u };
+
+constexpr std::string_view CalledOff{ "the job that makes it was called off" };
 
 constexpr std::array<Math::IVec2, NumSides> Beyond{ Math::IVec2{ -1, 0 }, Math::IVec2{ 1, 0 }, Math::IVec2{ 0, -1 }, Math::IVec2{ 0, 1 } };
 
@@ -133,6 +142,37 @@ bool DoTouch(STile const& one, STile const& other)
 	};
 
 	return doAlong(one.place.x, other.place.x) && doAlong(one.place.y, other.place.y);
+}
+
+// Of two that do: whether each sample they share, and both have ground at, is the same.
+//////////////////////////////////////////////////////////////////////////
+bool DoAgree(STile const& one, STile const& other)
+{
+	int32_t const     stepOfOne{ 1 << one.level };
+	int32_t const     stepOfOther{ 1 << other.level };
+	int32_t const     step{ Math::Max(stepOfOne, stepOfOther) };
+	Math::IVec2 const leastOfOne{ one.place * static_cast<int32_t>(QuadsPerTile) * stepOfOne };
+	Math::IVec2 const leastOfOther{ other.place * static_cast<int32_t>(QuadsPerTile) * stepOfOther };
+	Math::IVec2 const most{ glm::min(leastOfOne + static_cast<int32_t>(QuadsPerTile) * stepOfOne, leastOfOther + static_cast<int32_t>(QuadsPerTile) * stepOfOther) };
+
+	// A sample of both: CheckSizes has seen that along an edge the one is twice as large as the other at most, and beyond that they meet in a corner.
+	Math::IVec2 const least{ glm::max(leastOfOne, leastOfOther) };
+	bool              doAgree{ true };
+
+	for (int32_t z{ least.y }; z <= most.y && doAgree; z += step)
+	{
+		for (int32_t x{ least.x }; x <= most.x && doAgree; x += step)
+		{
+			Math::UVec2 const ofOne{ (Math::IVec2{ x, z } - leastOfOne) / stepOfOne };
+			Math::UVec2 const ofOther{ (Math::IVec2{ x, z } - leastOfOther) / stepOfOther };
+
+			doAgree = !HasGroundAt(one, ofOne.x, ofOne.y) || !HasGroundAt(other, ofOther.x, ofOther.y)
+			       || (GetSample(one, ofOne.x, ofOne.y) == GetSample(other, ofOther.x, ofOther.y)
+			           && GetKinds(one, ofOne.y * SamplesPerSide + ofOne.x) == GetKinds(other, ofOther.y * SamplesPerSide + ofOther.x));
+		}
+	}
+
+	return doAgree;
 }
 
 //////////////////////////////////////////////////////////////////////////
@@ -238,14 +278,21 @@ void FillHoles(STile& tile)
 	});
 }
 
-// A sample at a tile's edge, where others may have it too.
-struct SEdgeSample final
+// False where the job that this is asked in was cancelled, and any of them may have been left out.
+//////////////////////////////////////////////////////////////////////////
+bool ForEach(std::span<uint32_t const> const nodes, auto const& work)
 {
-	Math::IVec2 steps{ 0 };  // from the terrain's origin
-	uint32_t    node{ 0u };
-	uint16_t    height{ 0u };
-	uint16_t    kinds{ 0u };
-};
+	Threading::ParallelFor(0u, static_cast<uint32_t>(nodes.size()), [&](uint32_t const i) { work(nodes[i]); }, NodesPerJob);
+
+	return !Threading::IsCurrentJobCancelled();
+}
+
+//////////////////////////////////////////////////////////////////////////
+void KeepOnce(std::vector<uint32_t>& nodes)
+{
+	std::ranges::sort(nodes);
+	nodes.erase(std::ranges::unique(nodes).begin(), nodes.end());
+}
 
 // The corners of a quad, whose two triangles meet from its most x to its most z: the grid it is drawn on has them so.
 struct SQuad final
@@ -428,6 +475,23 @@ SPatch FindPatch(STile const& tile, uint32_t const column, uint32_t const row)
 } // namespace
 
 //////////////////////////////////////////////////////////////////////////
+bool CHeightField::ForEachByLevel(std::span<uint32_t const> const nodes, auto const& work) const
+{
+	bool isWhole{ true };
+
+	for (size_t first{ 0u }; isWhole && first < nodes.size();)
+	{
+		uint32_t const level{ m_nodes[nodes[first]]->tile.level };
+		size_t const   last{ static_cast<size_t>(std::ranges::lower_bound(nodes, m_levelStarts[level + 1u]) - nodes.begin()) };
+
+		isWhole = ForEach(nodes.subspan(first, last - first), work);
+		first   = last;
+	}
+
+	return isWhole;
+}
+
+//////////////////////////////////////////////////////////////////////////
 std::expected<void, std::string> CHeightField::Initialize(STerrainData&& data)
 {
 	std::expected<void, std::string> result;
@@ -471,26 +535,29 @@ std::expected<void, std::string> CHeightField::Initialize(STerrainData&& data)
 	if (result.has_value())
 	{
 		// Of the ground as it was given: a straightened edge would lean on the normals beside it.
-		for (std::shared_ptr<SNode> const& pNode : m_nodes)
-		{
-			FindNormals(*pNode);
-		}
+		std::vector<uint32_t> nodes(m_nodes.size());
+		std::iota(nodes.begin(), nodes.end(), 0u);
 
-		for (std::shared_ptr<SNode> const& pNode : m_nodes)
-		{
-			StraightenEdges(*pNode);
-		}
+		// The heights of a coarser one go by the finer ones'.
+		bool const isWhole{ ForEach(nodes, [this](uint32_t const index) { FindNormals(*m_nodes[index]); })
+			                && ForEach(nodes, [this](uint32_t const index) { StraightenEdges(*m_nodes[index]); })
+			                && ForEachByLevel(nodes, [this](uint32_t const index)
+			                {
+				                FindHeights(*m_nodes[index]);
+				                FindError(*m_nodes[index]);
+			                }) };
 
-		// The finer ones come first, which a coarser one's go by.
-		for (std::shared_ptr<SNode> const& pNode : m_nodes)
+		if (isWhole)
 		{
-			FindHeights(*pNode);
-			FindError(*pNode);
+			FindBounds();
 		}
-
-		FindBounds();
+		else
+		{
+			result = std::unexpected{ std::string{ CalledOff } };
+		}
 	}
-	else
+
+	if (!result.has_value())
 	{
 		// Refused, it is no ground, and not half of one.
 		m_nodes.clear();
@@ -611,7 +678,22 @@ std::expected<void, std::string> CHeightField::AddParents()
 		{
 			SNode& node{ *m_nodes[index] };
 
-			// The ones beneath it lie before it, and are whole by now.
+			if (node.tile.level + 1u < m_numLevels)
+			{
+				node.parent = FindNode(node.tile.level + 1u, GetParentPlace(node.tile.place));
+
+				uint32_t const child{ static_cast<uint32_t>((node.tile.place.x & 1) + 2 * (node.tile.place.y & 1)) };
+				m_nodes[node.parent]->children[child] = index;
+			}
+		}
+
+		std::vector<uint32_t> nodes(m_nodes.size());
+		std::iota(nodes.begin(), nodes.end(), 0u);
+
+		bool const isWhole{ ForEachByLevel(nodes, [this](uint32_t const index)
+		{
+			SNode& node{ *m_nodes[index] };
+
 			if (node.isLeaf)
 			{
 				FillHoles(node.tile);
@@ -620,14 +702,11 @@ std::expected<void, std::string> CHeightField::AddParents()
 			{
 				FillParent(node);
 			}
+		}) };
 
-			if (node.tile.level + 1u < m_numLevels)
-			{
-				node.parent = FindNode(node.tile.level + 1u, GetParentPlace(node.tile.place));
-
-				uint32_t const child{ static_cast<uint32_t>((node.tile.place.x & 1) + 2 * (node.tile.place.y & 1)) };
-				m_nodes[node.parent]->children[child] = index;
-			}
+		if (!isWhole)
+		{
+			result = std::unexpected{ std::string{ CalledOff } };
 		}
 	}
 
@@ -748,43 +827,56 @@ std::expected<void, std::string> CHeightField::CheckSizes()
 }
 
 //////////////////////////////////////////////////////////////////////////
-std::expected<void, std::string> CHeightField::CheckEdges(std::span<uint32_t const> const leaves) const
+void CHeightField::FindTouching(STile const& tile, std::vector<uint32_t>& outLeaves) const
 {
-	std::expected<void, std::string> result;
-	std::vector<SEdgeSample>         samples;
+	std::vector<uint32_t> toLookAt;
 
-	for (uint32_t const index : leaves)
+	for (uint32_t root{ m_levelStarts[m_numLevels - 1u] }; root < m_nodes.size(); ++root)
 	{
-		STile const& tile{ m_nodes[index]->tile };
-
-		for (uint32_t i{ 0u }; i < NumSides * QuadsPerTile; ++i)
-		{
-			// Each side's first sample is another's last.
-			uint32_t const    along{ i % QuadsPerTile };
-			uint32_t const    side{ i / QuadsPerTile };
-			Math::UVec2 const sample{ GetAlong(static_cast<ESide>(side), ((side == 0u) || (side == 3u)) ? along : QuadsPerTile - along, QuadsPerTile) };
-
-			if (HasGroundAt(tile, sample.x, sample.y))
-			{
-				samples.emplace_back(SEdgeSample{ .steps  = (tile.place * static_cast<int32_t>(QuadsPerTile) + Math::IVec2{ sample }) * static_cast<int32_t>(1u << tile.level),
-					                              .node   = index,
-					                              .height = GetSample(tile, sample.x, sample.y),
-					                              .kinds  = GetKinds(tile, sample.y * SamplesPerSide + sample.x) });
-			}
-		}
+		toLookAt.emplace_back(root);
 	}
 
-	std::ranges::sort(samples, {}, [](SEdgeSample const& sample) { return std::pair{ sample.steps.y, sample.steps.x }; });
-
-	auto const differ{ std::ranges::adjacent_find(samples, [](SEdgeSample const& one, SEdgeSample const& other)
+	while (!toLookAt.empty())
 	{
-		return one.steps == other.steps && (one.height != other.height || one.kinds != other.kinds);
-	}) };
+		uint32_t const index{ toLookAt.back() };
+		SNode const&   node{ *m_nodes[index] };
+		toLookAt.pop_back();
 
-	if (differ != samples.end())
+		if (DoTouch(node.tile, tile))
+		{
+			if (node.isLeaf)
+			{
+				outLeaves.emplace_back(index);
+			}
+
+			std::ranges::copy_if(node.children, std::back_inserter(toLookAt), [](uint32_t const child) { return child != InvalidIndex; });
+		}
+	}
+}
+
+//////////////////////////////////////////////////////////////////////////
+std::expected<void, std::string> CHeightField::CheckEdges(std::span<uint32_t const> const leaves) const
+{
+	std::vector<uint32_t> differing(leaves.size(), InvalidIndex);
+
+	// Of a job that is called off it leaves some out, and refuses nothing: the passes after it do.
+	Threading::ParallelFor(0u, static_cast<uint32_t>(leaves.size()), [&](uint32_t const i)
 	{
-		STile const& one{ m_nodes[differ->node]->tile };
-		STile const& other{ m_nodes[std::next(differ)->node]->tile };
+		STile const&          tile{ m_nodes[leaves[i]]->tile };
+		std::vector<uint32_t> touching;
+		FindTouching(tile, touching);
+
+		auto const other{ std::ranges::find_if(touching, [&](uint32_t const index) { return index != leaves[i] && !DoAgree(tile, m_nodes[index]->tile); }) };
+		differing[i] = (other != touching.end()) ? *other : InvalidIndex;
+	}, NodesPerJob);
+
+	std::expected<void, std::string> result;
+	auto const                       found{ std::ranges::find_if(differing, [](uint32_t const index) { return index != InvalidIndex; }) };
+
+	if (found != differing.end())
+	{
+		STile const& one{ m_nodes[leaves[static_cast<size_t>(found - differing.begin())]]->tile };
+		STile const& other{ m_nodes[*found]->tile };
 
 		result = std::unexpected{ std::format("the tiles at {}, {} of level {} and {}, {} of level {} differ where they meet", one.place.x, one.place.y, one.level,
 		                                      other.place.x, other.place.y, other.level) };
@@ -1123,10 +1215,7 @@ std::expected<void, std::string> CHeightField::Replace(CHeightField const& befor
 		return *m_nodes[index];
 	};
 
-	auto const hasOtherChild = [this](uint32_t const index, std::span<uint8_t const> const isIt)
-	{
-		return std::ranges::any_of(m_nodes[index]->children, [isIt](uint32_t const child) { return child != InvalidIndex && isIt[child] != 0u; });
-	};
+	std::vector<uint32_t> changed;
 
 	for (STile& tile : tiles)
 	{
@@ -1138,81 +1227,153 @@ std::expected<void, std::string> CHeightField::Replace(CHeightField const& befor
 			break;
 		}
 
-		SNode& node{ renew(index) };
-		node.tile = std::move(tile);
-		FillHoles(node.tile);
+		renew(index).tile = std::move(tile);
+		changed.emplace_back(index);
 	}
+
+	if (!ForEach(changed, [this](uint32_t const index) { FillHoles(m_nodes[index]->tile); }))
+	{
+		result = std::unexpected{ std::string{ CalledOff } };
+	}
+
+	result = result.and_then([&] { return CheckEdges(changed); });
 
 	if (result.has_value())
 	{
-		std::vector<uint32_t> touching;
+		std::vector<uint32_t> const over{ FindAllOver(changed) };
+		std::ranges::for_each(over, renew);
+		bool isWhole{ ForEachByLevel(over, [this](uint32_t const index) { FillParent(*m_nodes[index]); }) };
 
-		for (uint32_t index{ 0u }; index < m_nodes.size(); ++index)
+		std::vector<uint32_t> others{ changed };
+		others.append_range(over);
+
+		// Made before any work on them begins: one node's looks at others.
+		auto const ownAll = [&own](std::span<uint32_t const> const nodes) { std::ranges::for_each(nodes, own); };
+
+		std::vector<uint32_t> const leaning{ FindLeaning(before, others, isOther) };
+		ownAll(leaning);
+		isWhole = isWhole && ForEach(leaning, [this](uint32_t const index) { FindNormals(*m_nodes[index]); });
+
+		std::vector<uint32_t> const straightened{ FindStraightened(others, isOther) };
+		ownAll(straightened);
+		isWhole = isWhole && ForEach(straightened, [this](uint32_t const index) { StraightenEdges(*m_nodes[index]); });
+
+		others.append_range(straightened);
+		others.append_range(FindAllOver(straightened));
+		KeepOnce(others);
+		ownAll(others);
+
+		isWhole = isWhole && ForEachByLevel(others, [this](uint32_t const index)
 		{
-			auto const isTouched = [&](uint32_t const other) { return isOther[other] != 0u && DoTouch(m_nodes[index]->tile, m_nodes[other]->tile); };
+			FindHeights(*m_nodes[index]);
+			FindError(*m_nodes[index]);
+		});
 
-			if (m_nodes[index]->isLeaf && std::ranges::any_of(std::views::iota(0u, static_cast<uint32_t>(m_nodes.size())), isTouched))
-			{
-				touching.emplace_back(index);
-			}
-		}
-
-		result = CheckEdges(touching);
-	}
-
-	if (result.has_value())
-	{
-		// The finer ones come first.
-		for (uint32_t index{ 0u }; index < m_nodes.size(); ++index)
+		if (isWhole)
 		{
-			if (hasOtherChild(index, isOther))
-			{
-				FillParent(renew(index));
-			}
+			FindBounds();
 		}
-
-		for (uint32_t index{ 0u }; index < m_nodes.size(); ++index)
+		else
 		{
-			if (isOther[index] != 0u || HasOtherSlopeBeside(before, index, isOther))
-			{
-				FindNormals(own(index));
-			}
+			result = std::unexpected{ std::string{ CalledOff } };
 		}
-
-		// Where the coarser one beyond an edge is another, what stays of the finer one is straightened anew.
-		for (uint32_t index{ 0u }; index < m_nodes.size(); ++index)
-		{
-			bool isStraightened{ m_nodes[index]->coarserSides != 0u && isOther[index] != 0u };
-
-			for (uint32_t side{ 0u }; side < NumSides && !isStraightened; ++side)
-			{
-				isStraightened = (m_nodes[index]->coarserSides & (1u << side)) != 0u
-				              && isOther[FindNode(m_nodes[index]->tile.level + 1u, GetParentPlace(m_nodes[index]->tile.place + Beyond[side]))] != 0u;
-			}
-
-			if (isStraightened)
-			{
-				StraightenEdges(own(index));
-				isOther[index] = 1u;
-			}
-		}
-
-		for (uint32_t index{ 0u }; index < m_nodes.size(); ++index)
-		{
-			if (isOther[index] != 0u || hasOtherChild(index, isOther))
-			{
-				SNode& node{ own(index) };
-
-				FindHeights(node);
-				FindError(node);
-				isOther[index] = 1u;
-			}
-		}
-
-		FindBounds();
 	}
 
 	return result;
+}
+
+//////////////////////////////////////////////////////////////////////////
+std::vector<uint32_t> CHeightField::FindAllOver(std::span<uint32_t const> const nodes) const
+{
+	std::vector<uint32_t> over;
+
+	for (uint32_t const index : nodes)
+	{
+		for (uint32_t parent{ m_nodes[index]->parent }; parent != InvalidIndex; parent = m_nodes[parent]->parent)
+		{
+			over.emplace_back(parent);
+		}
+	}
+
+	KeepOnce(over);
+
+	return over;
+}
+
+//////////////////////////////////////////////////////////////////////////
+std::vector<uint32_t> CHeightField::FindLeaning(CHeightField const& before, std::span<uint32_t const> const others, std::span<uint8_t const> const isOther) const
+{
+	std::vector<uint32_t> leaning;
+
+	for (uint32_t const index : others)
+	{
+		STile const& tile{ m_nodes[index]->tile };
+
+		for (Math::IVec2 const& beyond : Beyond)
+		{
+			uint32_t const beside{ FindNode(tile.level, tile.place + beyond) };
+
+			if (beside != InvalidIndex && isOther[beside] == 0u)
+			{
+				leaning.emplace_back(beside);
+			}
+		}
+	}
+
+	KeepOnce(leaning);
+	std::erase_if(leaning, [&](uint32_t const index) { return !HasOtherSlopeBeside(before, index, isOther); });
+	leaning.append_range(others);
+
+	return leaning;
+}
+
+//////////////////////////////////////////////////////////////////////////
+std::vector<uint32_t> CHeightField::FindStraightened(std::span<uint32_t const> const others, std::span<uint8_t const> const isOther) const
+{
+	std::vector<uint32_t> straightened;
+
+	for (uint32_t const index : others)
+	{
+		STile const& tile{ m_nodes[index]->tile };
+
+		if (m_nodes[index]->coarserSides != 0u)
+		{
+			straightened.emplace_back(index);
+		}
+
+		for (Math::IVec2 const& beyond : Beyond)
+		{
+			// Of the finer ones there those whose edge runs between this one's samples.
+			uint32_t const beside{ FindNode(tile.level, tile.place + beyond) };
+
+			for (uint32_t child{ 0u }; child < 4u && beside != InvalidIndex; ++child)
+			{
+				uint32_t const finer{ m_nodes[beside]->children[child] };
+
+				if (finer != InvalidIndex && IsStraightenedBy(*m_nodes[finer], isOther))
+				{
+					straightened.emplace_back(finer);
+				}
+			}
+		}
+	}
+
+	KeepOnce(straightened);
+
+	return straightened;
+}
+
+//////////////////////////////////////////////////////////////////////////
+bool CHeightField::IsStraightenedBy(SNode const& node, std::span<uint8_t const> const isOther) const
+{
+	bool isStraightened{ false };
+
+	for (uint32_t side{ 0u }; side < NumSides && !isStraightened; ++side)
+	{
+		isStraightened = (node.coarserSides & (1u << side)) != 0u && isOther[FindNode(node.tile.level + 1u, GetParentPlace(node.tile.place + Beyond[side]))] != 0u;
+	}
+
+	return isStraightened;
 }
 
 // Of a node that is as it was: whether one beside it has other samples next to the edge they share, by which its normals there go.

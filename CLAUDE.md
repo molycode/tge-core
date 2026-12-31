@@ -72,7 +72,7 @@ All public headers use `<tge/...>` prefix:
 | TgeParticles | INTERFACE | TgeBase | Particle-emitter vocabulary shared by producers (loaders, scenes) and consumers (renderers) |
 | TgeWind | STATIC | TgeMath | The world's wind and its gusts at a place and a time (`docs/wind.md`), shared by scenes, renderers and whatever else moves in it |
 | TgeWater | STATIC | TgeMath, TgeWind | A sea's waves and their height at a place (`docs/water.md`); outside TgeCore, linked by name |
-| TgeTerrain | STATIC | TgeMath | A terrain's ground, its coarser levels and its height at a place (`docs/terrain.md`); outside TgeCore, linked by name |
+| TgeTerrain | STATIC | TgeMath, TgeThreading | A terrain's ground, its coarser levels and its height at a place (`docs/terrain.md`); outside TgeCore, linked by name |
 | TgeExposure | INTERFACE | TgeMath | Exposure-curve vocabulary shared by a renderer and whatever serializes it |
 | TgeSurface | INTERFACE | TgeBase | Native-window vocabulary shared by a window library and whatever presents to its windows |
 | TgeUiDraw | INTERFACE | TgeMath | UI draw-list vocabulary a UI produces and a renderer draws |

@@ -721,6 +721,7 @@ add_library(Tge::Terrain ALIAS TgeTerrain)
 
 target_link_libraries(TgeTerrain
 	PUBLIC Tge::Math
+	PRIVATE Tge::Threading
 )
 
 # ============================================================================

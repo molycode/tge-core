@@ -74,13 +74,27 @@ private:
 	std::expected<void, std::string> AddTiles(std::vector<STile>& tiles);
 	std::expected<void, std::string> AddParents();
 	std::expected<void, std::string> CheckSizes();
-	// Of these leaves with one another.
+	// Of these leaves with all that touch them.
 	std::expected<void, std::string> CheckEdges(std::span<uint32_t const> leaves) const;
+	// Appends the leaves that have a sample in common with a tile, itself among them.
+	void                             FindTouching(STile const& tile, std::vector<uint32_t>& outLeaves) const;
 	void                             FindBounds();
 
 	// What Edit makes of a copy of the field before.
 	std::expected<void, std::string> Replace(CHeightField const& before, std::vector<STile>& tiles);
 	bool                             HasOtherSlopeBeside(CHeightField const& before, uint32_t node, std::span<uint8_t const> isOther) const;
+
+	// Each once, and those of a finer level first.
+	std::vector<uint32_t> FindAllOver(std::span<uint32_t const> nodes) const;
+	// Of an edit whose nodes `others` have other samples than before: the nodes whose normals go by those, themselves among them.
+	std::vector<uint32_t> FindLeaning(CHeightField const& before, std::span<uint32_t const> others, std::span<uint8_t const> isOther) const;
+	// And those whose edges do.
+	std::vector<uint32_t> FindStraightened(std::span<uint32_t const> others, std::span<uint8_t const> isOther) const;
+	bool                  IsStraightenedBy(SNode const& node, std::span<uint8_t const> isOther) const;
+
+	// All of a level's before any of the next, each level's side by side. By their order. False where the job that this is asked in was cancelled: none after
+	// that level's is worked on, and any of its own may have been left out.
+	bool ForEachByLevel(std::span<uint32_t const> nodes, auto const& work) const;
 
 	// Of a node, by those that are made: its children, those beside it and the coarser one beyond an edge.
 	void FillParent(SNode& node) const;

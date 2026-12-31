@@ -11,6 +11,7 @@ add_executable(TgeCoreTerrainTests
 target_link_libraries(TgeCoreTerrainTests
 	PRIVATE
 		GTest::gtest
+		Tge::Init
 		Tge::Terrain
 )
 
