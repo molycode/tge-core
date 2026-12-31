@@ -38,6 +38,7 @@ private:
 	Json::SNode* WriteObject(Reflection::STypeInfo const& type, void const* pValue, void const* pDefault, SPath const& path);
 	Json::SNode* WriteFloat(float value, SPath const& path);
 	Json::SNode* WriteFloats(std::span<float const> values, SPath const& path);
+	Json::SNode* WriteRaw(std::string const& text, SPath const& path);
 	Json::SNode* WriteText(std::string const& text, SPath const& path);
 	Json::SNode* WriteEnum(Reflection::STypeInfo const& type, void const* pValue, SPath const& path);
 	Json::SNode* WriteList(Reflection::STypeInfo const& type, void const* pValue, SPath const& path);

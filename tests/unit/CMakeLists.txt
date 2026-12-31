@@ -22,6 +22,7 @@ add_executable(TgeCoreUnitTests
 	test_normal_matrix.cpp
 	test_reflection.cpp
 	test_serialization.cpp
+	test_type_schema.cpp
 	test_vertex_packing.cpp
 	test_transform_decompose.cpp
 	test_command_args.cpp

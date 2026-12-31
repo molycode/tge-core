@@ -2,6 +2,7 @@
 
 #include <tge/reflection/description.hpp>
 #include <tge/reflection/num_members.hpp>
+#include <tge/reflection/raw_value.hpp>
 #include <tge/reflection/type_info.hpp>
 
 #include <tge/math/types.hpp>
@@ -94,6 +95,10 @@ consteval EKind GetKind()
 	{
 		kind = EKind::Text;
 	}
+	else if constexpr (std::same_as<T, SRawValue>)
+	{
+		kind = EKind::Raw;
+	}
 	else if constexpr (IsOptional<T>)
 	{
 		kind = EKind::Optional;
@@ -159,6 +164,13 @@ void const* GetMember(void const* const pRoot)
 }
 
 //////////////////////////////////////////////////////////////////////////
+template <void const* (*GetValue)(void const*)>
+void const* GetValueOfField(SFieldInfo const&, void const* const pRoot)
+{
+	return GetValue(pRoot);
+}
+
+//////////////////////////////////////////////////////////////////////////
 // Whether the description has a row a member. What is no plain struct is taken at its word.
 template <typename T>
 consteval bool HasRowForEveryMember()
@@ -204,7 +216,7 @@ constexpr void AddFields(std::array<SFieldInfo, NumFields>& fields, size_t& numA
 			{
 				auto const& row{ std::get<Rows>(SDescription<T>::fields) };
 
-				fields[numAdded] = SFieldInfo{ row.name, &STypeInfoOf<TValueOfRow<T, Rows>>::value, &GetMember<T, Rows, GetOwner>, row.meta };
+				fields[numAdded] = SFieldInfo{ row.name, &STypeInfoOf<TValueOfRow<T, Rows>>::value, &GetValueOfField<&GetMember<T, Rows, GetOwner>>, row.meta, numAdded };
 				++numAdded;
 			}
 		}(), ...);
@@ -424,13 +436,13 @@ consteval STypeInfo MakeTypeInfo()
 
 	info.kind       = GetKind<T>();
 	info.size       = sizeof(T);
-	info.getDefault = []() -> void const*
+	info.getDefault = [](STypeInfo const&) -> void const*
 	{
 		static T const defaults{};
 
 		return &defaults;
 	};
-	info.create     = []() -> void* { return new T{}; };
+	info.create     = [](STypeInfo const&) -> void* { return new T{}; };
 	info.destroy    = [](void* const pValue) { delete static_cast<T*>(pValue); };
 
 	if constexpr (requires { SDescription<T>::name; })

@@ -3,14 +3,16 @@
 #include <tge/json/utf8.hpp>
 #include <tge/math/types.hpp>
 #include <tge/reflection/are_equal.hpp>
+#include <tge/reflection/raw_value.hpp>
+#include <tge/reflection/value.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <format>
 #include <limits>
-#include <memory>
 #include <string_view>
 #include <utility>
 
@@ -36,7 +38,21 @@ bool IsNested(Reflection::EKind const kind)
 	return (kind != Reflection::EKind::Optional) && (kind != Reflection::EKind::StandIn) && (kind != Reflection::EKind::Bool)
 	    && (kind != Reflection::EKind::Text) && (kind != Reflection::EKind::Coded) && (kind != Reflection::EKind::Enum)
 	    && (kind != Reflection::EKind::Float) && (kind != Reflection::EKind::UInt8) && (kind != Reflection::EKind::Int32)
-	    && (kind != Reflection::EKind::UInt32);
+	    && (kind != Reflection::EKind::UInt32) && (kind != Reflection::EKind::Raw);
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Of the lists and objects in one another.
+size_t GetDepth(SNode const& node)
+{
+	size_t deepest{ 0u };
+
+	for (SNode const* pChild{ node.pFirst }; pChild != nullptr; pChild = pChild->pNext)
+	{
+		deepest = std::max(deepest, GetDepth(*pChild));
+	}
+
+	return deepest + (((node.kind == Json::EKind::List) || (node.kind == Json::EKind::Object)) ? size_t{ 1u } : size_t{ 0u });
 }
 
 //////////////////////////////////////////////////////////////////////////
@@ -150,6 +166,11 @@ SNode* CWriter::WriteKind(STypeInfo const& type, void const* const pValue, void 
 			pNode = WriteText(*static_cast<std::string const*>(pValue), path);
 			break;
 		}
+		case Reflection::EKind::Raw:
+		{
+			pNode = WriteRaw(static_cast<Reflection::SRawValue const*>(pValue)->text, path);
+			break;
+		}
 		case Reflection::EKind::Coded:
 		{
 			pNode = WriteText(type.pCoded->toText(pValue), path);
@@ -165,7 +186,7 @@ SNode* CWriter::WriteKind(STypeInfo const& type, void const* const pValue, void 
 			STypeInfo const&  held{ *type.pOptional->pHeld };
 			void const* const pHeld{ type.pOptional->getHeld(pValue) };
 
-			pNode = (pHeld != nullptr) ? WriteValue(held, pHeld, held.getDefault(), path) : &m_document.MakeNode(EKind::Null);
+			pNode = (pHeld != nullptr) ? WriteValue(held, pHeld, Reflection::GetDefault(held), path) : &m_document.MakeNode(EKind::Null);
 			break;
 		}
 		case Reflection::EKind::List:
@@ -293,6 +314,32 @@ SNode* CWriter::WriteFloats(std::span<float const> const values, SPath const& pa
 }
 
 //////////////////////////////////////////////////////////////////////////
+SNode* CWriter::WriteRaw(std::string const& text, SPath const& path)
+{
+	SNode* pNode{ nullptr };
+
+	if (!text.empty())
+	{
+		std::expected<SNode*, Json::SParseError> const parsed{ m_document.Parse(text) };
+
+		if (!parsed.has_value())
+		{
+			AddIssue(path, "is no JSON");
+		}
+		else if ((m_depth + GetDepth(**parsed)) > Json::CDocument::MaxDepth)
+		{
+			AddIssue(path, "is nested deeper than a file is read");
+		}
+		else
+		{
+			pNode = *parsed;
+		}
+	}
+
+	return pNode;
+}
+
+//////////////////////////////////////////////////////////////////////////
 SNode* CWriter::WriteText(std::string const& text, SPath const& path)
 {
 	if (!Json::IsUtf8(text))
@@ -332,7 +379,7 @@ SNode* CWriter::WriteList(STypeInfo const& type, void const* const pValue, SPath
 	for (size_t index{ 0u }; index < size; ++index)
 	{
 		SPath const  elementPath{ &path, {}, index };
-		SNode* const pNode{ WriteValue(element, type.pList->getElement(pValue, index), element.getDefault(), elementPath) };
+		SNode* const pNode{ WriteValue(element, type.pList->getElement(pValue, index), Reflection::GetDefault(element), elementPath) };
 
 		if (pNode != nullptr)
 		{
@@ -380,12 +427,12 @@ SNode* CWriter::WriteRow(STypeInfo const& type, void const* const pValue, void c
 //////////////////////////////////////////////////////////////////////////
 SNode* CWriter::WriteStandIn(STypeInfo const& type, void const* const pValue, SPath const& path)
 {
-	STypeInfo const&                               standIn{ *type.pStandIn->pType };
-	std::unique_ptr<void, void (*)(void*)> const pStandIn{ standIn.create(), standIn.destroy };
+	STypeInfo const&         standIn{ *type.pStandIn->pType };
+	Reflection::CValue const standInValue{ standIn };
 
-	type.pStandIn->toStandIn(pValue, pStandIn.get());
+	type.pStandIn->toStandIn(pValue, standInValue.Get());
 
-	return WriteValue(standIn, pStandIn.get(), standIn.getDefault(), path);
+	return WriteValue(standIn, standInValue.Get(), Reflection::GetDefault(standIn), path);
 }
 
 //////////////////////////////////////////////////////////////////////////

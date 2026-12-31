@@ -58,6 +58,20 @@ almost no code.
 `StateDifferences` states those that differ and `ApplyStated` puts them on a value. A name that is not the other's would be read,
 written and never put on anything, so whoever describes one holds its names in a test.
 
+## A type that a program does not have
+
+A tool that does not link a game still has to show, check and write what the game defines.
+
+- **A schema** (`Serialization::STypeSchema`) is a type's description as a file has it: `DescribeType` says it, and it is itself a
+  described type, so it is read and written as any other.
+- **`Serialization::CMadeType`** makes the type of its schema. Its `STypeInfo` is as good as a compiled one: whatever goes by the
+  run-time view reads, writes, compares, copies and shows its values. It holds lists, optionals and rows as the JSON they are. Rules
+  between fields (`GetFault`) are code and stay with whoever has the type. A made type is made once and outlives whoever keeps the
+  address of its information.
+- **`Reflection::SRawValue`** is a value that only its owner knows, kept as the JSON it is in the file: one text for all that say the
+  same.
+- **`Reflection::CValue`** holds a value of a type that is known at run time only.
+
 ## One set of rules for every file
 
 | In the file | What is done |

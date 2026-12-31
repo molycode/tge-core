@@ -1,6 +1,7 @@
 #include <tge/reflection/are_equal.hpp>
 
 #include <tge/math/types.hpp>
+#include <tge/reflection/raw_value.hpp>
 
 #include <algorithm>
 #include <cstddef>
@@ -97,6 +98,11 @@ bool AreEqual(STypeInfo const& type, void const* const pLeft, void const* const 
 		case EKind::Text:
 		{
 			areEqual = AreEqualAs<std::string>(pLeft, pRight);
+			break;
+		}
+		case EKind::Raw:
+		{
+			areEqual = AreEqualAs<SRawValue>(pLeft, pRight);
 			break;
 		}
 		case EKind::Coded:

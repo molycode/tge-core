@@ -2,7 +2,9 @@
 
 #include <tge/reflection/assign.hpp>
 #include <tge/reflection/get_type_info.hpp>
+#include <tge/reflection/raw_value.hpp>
 #include <tge/reflection/type_info.hpp>
+#include <tge/reflection/value.hpp>
 
 #include <tge/math/types.hpp>
 
@@ -10,9 +12,9 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <iterator>
 #include <limits>
-#include <memory>
 #include <random>
 #include <string>
 #include <string_view>
@@ -163,6 +165,13 @@ inline void MakeRandom(Reflection::STypeInfo const& type, Reflection::SFieldMeta
 			*static_cast<std::string*>(pValue) = Impl::MakeText(meta, random);
 			break;
 		}
+		case EKind::Raw:
+		{
+			// Its keys sorted and on one line, as it is held.
+			*static_cast<Reflection::SRawValue*>(pValue) = Reflection::SRawValue{ std::format(R"({{ "count": {}, "of": [ {{ "named": "{}" }} ] }})", Impl::TakeUpTo(random, 9'999u),
+				                                                          Impl::TakeUpTo(random, 9'999u)) };
+			break;
+		}
 		case EKind::Coded:
 		{
 			// The one there is: a GUID.
@@ -226,17 +235,17 @@ inline void MakeRandom(Reflection::STypeInfo const& type, Reflection::SFieldMeta
 
 			if (!isRight)
 			{
-				Reflection::Assign(type, pValue, type.getDefault());
+				Reflection::Assign(type, pValue, Reflection::GetDefault(type));
 			}
 
 			break;
 		}
 		case EKind::StandIn:
 		{
-			std::unique_ptr<void, void (*)(void*)> const pStandIn{ type.pStandIn->pType->create(), type.pStandIn->pType->destroy };
+			Reflection::CValue const standInValue{ *type.pStandIn->pType };
 
-			MakeRandom(*type.pStandIn->pType, meta, pStandIn.get(), random, level);
-			type.pStandIn->fromStandIn(pStandIn.get(), pValue);
+			MakeRandom(*type.pStandIn->pType, meta, standInValue.Get(), random, level);
+			type.pStandIn->fromStandIn(standInValue.Get(), pValue);
 			break;
 		}
 	}

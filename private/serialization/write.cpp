@@ -8,7 +8,7 @@ Json::SNode& WriteValue(Json::CDocument& document, Reflection::STypeInfo const& 
                         std::vector<SIssue>& issues)
 {
 	Impl::CWriter      writer{ document, scope, issues };
-	Json::SNode* const pNode{ writer.WriteValue(type, pValue, type.getDefault(), Impl::SPath{}) };
+	Json::SNode* const pNode{ writer.WriteValue(type, pValue, Reflection::GetDefault(type), Impl::SPath{}) };
 
 	return (pNode != nullptr) ? *pNode : document.MakeNode(Json::EKind::Null);
 }

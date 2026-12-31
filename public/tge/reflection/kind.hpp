@@ -18,6 +18,7 @@ enum class EKind : uint8_t
 	Quat,
 	Text,
 	Coded,     // written as a text: a GUID
+	Raw,       // whatever is there, kept as it is (SRawValue)
 	Enum,
 	Optional,
 	List,

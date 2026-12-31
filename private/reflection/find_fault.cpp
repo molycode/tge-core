@@ -154,6 +154,7 @@ std::optional<SFault> FindRangeFaultOfType(SFieldMeta const& meta, STypeInfo con
 		}
 		case EKind::Bool:
 		case EKind::Coded:
+		case EKind::Raw:
 		case EKind::Enum:
 		case EKind::Object:
 		case EKind::StandIn:

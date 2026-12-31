@@ -2,14 +2,16 @@
 #include "messages.hpp"
 #include "simple_values.hpp"
 
+#include <tge/json/print.hpp>
 #include <tge/reflection/assign.hpp>
 #include <tge/reflection/find_fault.hpp>
 #include <tge/reflection/find_field.hpp>
+#include <tge/reflection/raw_value.hpp>
+#include <tge/reflection/value.hpp>
 
 #include <algorithm>
 #include <cstddef>
 #include <limits>
-#include <memory>
 #include <utility>
 
 namespace Tge::Serialization::Impl
@@ -64,6 +66,11 @@ std::string CReader::ReadValue(SNode const& node, STypeInfo const& type, void* c
 		case Reflection::EKind::Enum:
 		{
 			fault = ReadSimpleValue(node, type, pValue);
+			break;
+		}
+		case Reflection::EKind::Raw:
+		{
+			static_cast<Reflection::SRawValue*>(pValue)->text = Json::PrintLine(node);
 			break;
 		}
 		case Reflection::EKind::Optional:
@@ -126,7 +133,7 @@ std::string CReader::ReadOptional(SNode const& node, STypeInfo const& type, void
 	}
 	else
 	{
-		fault = ReadValue(node, held, type.pOptional->emplace(pValue), held.getDefault(), path);
+		fault = ReadValue(node, held, type.pOptional->emplace(pValue), Reflection::GetDefault(held), path);
 	}
 
 	return fault;
@@ -147,7 +154,7 @@ std::string CReader::ReadList(SNode const& node, STypeInfo const& type, void* co
 		for (SNode const* pChild{ node.pFirst }; pChild != nullptr; pChild = pChild->pNext)
 		{
 			SPath const elementPath{ &path, {}, index };
-			std::string fault{ ReadValue(*pChild, element, type.pList->append(pValue), element.getDefault(), elementPath) };
+			std::string fault{ ReadValue(*pChild, element, type.pList->append(pValue), Reflection::GetDefault(element), elementPath) };
 
 			if (!fault.empty())
 			{
@@ -194,11 +201,11 @@ std::string CReader::ReadRow(SNode const& node, STypeInfo const& type, void* con
 //////////////////////////////////////////////////////////////////////////
 std::string CReader::ReadStandIn(SNode const& node, STypeInfo const& type, void* const pValue, SPath const& path)
 {
-	STypeInfo const&                               standIn{ *type.pStandIn->pType };
-	std::unique_ptr<void, void (*)(void*)> const pStandIn{ standIn.create(), standIn.destroy };
-	std::string                                    fault{ ReadValue(node, standIn, pStandIn.get(), standIn.getDefault(), path) };
+	STypeInfo const&         standIn{ *type.pStandIn->pType };
+	Reflection::CValue const standInValue{ standIn };
+	std::string              fault{ ReadValue(node, standIn, standInValue.Get(), Reflection::GetDefault(standIn), path) };
 
-	if (fault.empty() && !type.pStandIn->fromStandIn(pStandIn.get(), pValue))
+	if (fault.empty() && !type.pStandIn->fromStandIn(standInValue.Get(), pValue))
 	{
 		fault = DescribeNone(type);
 	}
@@ -374,10 +381,9 @@ std::string CReader::Mend(SOpenObject const& object)
 
 		if ((pNode != nullptr) && (field.meta.stated != Reflection::EStated::Required))
 		{
-			void* const                                  pField{ GetFieldValue(field, object.pValue) };
-			std::unique_ptr<void, void (*)(void*)> const pAside{ field.pType->create(), field.pType->destroy };
+			void* const              pField{ GetFieldValue(field, object.pValue) };
+			Reflection::CValue const aside{ *field.pType, pField };
 
-			Assign(*field.pType, pAside.get(), pField);
 			Assign(*field.pType, pField, GetFieldValue(field, object.pDefault));
 
 			if (object.type.getFault(object.pValue).empty())
@@ -387,7 +393,7 @@ std::string CReader::Mend(SOpenObject const& object)
 			}
 			else
 			{
-				Assign(*field.pType, pField, pAside.get());
+				aside.CopyTo(pField);
 			}
 		}
 	}

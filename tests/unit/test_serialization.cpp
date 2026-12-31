@@ -55,6 +55,13 @@ struct SMoodSwing final
 	std::vector<EMood> moods{};
 };
 
+// Something of somebody else's.
+struct SParcel final
+{
+	std::string               label{};
+	Tge::Reflection::SRawValue held{};
+};
+
 // Nothing of it is saved.
 struct SHidden final
 {
@@ -137,6 +144,13 @@ struct SDescription<SMoodSwing> final
 {
 	static constexpr std::string_view name{ "mood swing" };
 	static constexpr std::tuple       fields{ SField{ "moods", &SMoodSwing::moods, { .isPlaceCounted = true } } };
+};
+
+template <>
+struct SDescription<SParcel> final
+{
+	static constexpr std::string_view name{ "parcel" };
+	static constexpr std::tuple       fields{ SField{ "label", &SParcel::label }, SField{ "held", &SParcel::held } };
 };
 
 template <>
@@ -560,6 +574,29 @@ TEST(Serialization, AFieldThatIsAlwaysWrittenIsMissedWhereItIsNotThere)
 	EXPECT_EQ(Serialization::ReadText<SLamp>(R"({ "version": 1, "power": 2 })", ThingFormat, issues)->power, 2.0f);
 	ASSERT_EQ(issues.size(), 1u);
 	EXPECT_EQ(Serialization::Describe(issues[0]), "mood is not stated; its default is taken");
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Of the digits as they were, whatever the layout of the file it goes back into. Equality is of what it says, not of how it was set.
+// Negative control: keep the keys in the order of the file, and the parcel read back from the other layout is another.
+TEST(Serialization, AValueThatNobodyKnowsIsKeptAsItIs)
+{
+	constexpr SFormat   SplitFormat{ .noun = "parcel" };
+	constexpr SFormat   LineFormat{ .noun = "parcel", .layout = Json::FittedLayout };
+	std::vector<SIssue> issues{};
+	auto const          read{ Serialization::ReadText<SParcel>(R"({ "version": 1, "label": "a", "held": { "to": [1.50, null, { "x": 1e3 }], "b": "\u00e9" } })", LineFormat, issues) };
+
+	ASSERT_TRUE(read.has_value()) << read.error();
+	EXPECT_EQ(read->held.text, "{ \"b\": \"\xC3\xA9\", \"to\": [ 1.50, null, { \"x\": 1e3 } ] }");
+
+	for (SFormat const& format : { SplitFormat, LineFormat })
+	{
+		EXPECT_TRUE(Reflection::AreEqual(*Serialization::ReadText<SParcel>(Serialization::WriteText(*read, format, issues), format, issues), *read));
+	}
+
+	EXPECT_TRUE(issues.empty()) << Describe(issues);
+	EXPECT_EQ(Serialization::WriteText(SParcel{ "a", { "{ torn" } }, LineFormat, issues), "{\n\t\"version\": 1,\n\t\"label\": \"a\"\n}\n");
+	EXPECT_EQ(Describe(issues), "0: held is no JSON; it is left out");
 }
 
 //////////////////////////////////////////////////////////////////////////

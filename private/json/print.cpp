@@ -241,4 +241,14 @@ std::string Print(SNode const& root, SLayout const& layout)
 
 	return text;
 }
+
+//////////////////////////////////////////////////////////////////////////
+std::string PrintLine(SNode const& root)
+{
+	std::string text{};
+
+	PrintOnOneLine(root, SplitLayout, text);
+
+	return text;
+}
 } // namespace Tge::Json

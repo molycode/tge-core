@@ -12,12 +12,12 @@ namespace Tge::Serialization
 bool ReadValue(Json::SNode const& node, Reflection::STypeInfo const& type, void* const pValue, std::vector<SIssue>& issues)
 {
 	Impl::CReader reader{ issues };
-	std::string   fault{ reader.ReadValue(node, type, pValue, type.getDefault(), Impl::SPath{}) };
+	std::string   fault{ reader.ReadValue(node, type, pValue, Reflection::GetDefault(type), Impl::SPath{}) };
 	bool const    isRead{ fault.empty() };
 
 	if (!isRead)
 	{
-		Reflection::Assign(type, pValue, type.getDefault());
+		Reflection::Assign(type, pValue, Reflection::GetDefault(type));
 		issues.emplace_back(node.line, "", std::move(fault));
 	}
 

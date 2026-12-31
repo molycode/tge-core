@@ -1,5 +1,7 @@
 #include <tge/reflection/assign.hpp>
 
+#include <tge/reflection/raw_value.hpp>
+
 #include <cstddef>
 #include <cstring>
 #include <string>
@@ -30,6 +32,11 @@ void AssignOther(STypeInfo const& type, void* const pTo, void const* const pFrom
 		case EKind::Text:
 		{
 			*static_cast<std::string*>(pTo) = *static_cast<std::string const*>(pFrom);
+			break;
+		}
+		case EKind::Raw:
+		{
+			*static_cast<SRawValue*>(pTo) = *static_cast<SRawValue const*>(pFrom);
 			break;
 		}
 		case EKind::Coded:

@@ -213,6 +213,7 @@ std::string ReadSimpleValue(SNode const& node, STypeInfo const& type, void* cons
 			fault = ReadEnum(node, type, pValue);
 			break;
 		}
+		case Reflection::EKind::Raw:
 		case Reflection::EKind::Optional:
 		case Reflection::EKind::List:
 		case Reflection::EKind::Row:
