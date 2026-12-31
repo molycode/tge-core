@@ -219,7 +219,7 @@ TEST_F(CTerrainStreamTest, WhatIsWantedIsThereThoughItHasNoRoom)
 
 //////////////////////////////////////////////////////////////////////////
 // Negative controls: MayGo that asks for no edition; Take that asks for no news.
-TEST_F(CTerrainStreamTest, EditedGroundStaysAndIsTheSourcesAgainOnceTheEditIsTakenBack)
+TEST_F(CTerrainStreamTest, EditedGroundStaysAndCanBeTakenBackHoweverFarOffOneWas)
 {
 	constexpr size_t Room{ 12u * MiB };
 	Open(Room);
@@ -251,18 +251,76 @@ TEST_F(CTerrainStreamTest, EditedGroundStaysAndIsTheSourcesAgainOnceTheEditIsTak
 		ASSERT_TRUE(isEditThere());
 	}
 
+	std::shared_ptr<CHeightField const> const pEdited{ m_stream.GetField() };
 	m_stream.Take(*pBefore);
 	EXPECT_EQ(m_stream.GetStats().numEdited, 0u);
+	EXPECT_TRUE(std::ranges::all_of(changed, [&](uint32_t const node) { return IsTheSame(m_stream.GetField()->GetNode(node), pWhole->GetNode(node)); }));
 
 	for (float x{ -480.0f }; x <= 480.0f; x += 40.0f)
 	{
 		Look(Math::Vec2{ x, -x }, 30.0f);
 	}
 
-	EXPECT_GT(m_stream.GetField()->FindHeight(Math::Vec2{ -300.0f }).value().error, 0.0f) << "it went like any other";
-	m_stream.WantForEdit(m_user, brush);
+	m_stream.Take(*pEdited);
+	EXPECT_TRUE(isEditThere()) << "made again";
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Saved while it goes on being edited: what the file has by now is no edit, whatever it was, and the rest is read of it.
+// Negative controls: SetSource that gives the new source's nodes editions of their own; that leaves the old one's reads marked as under way.
+TEST_F(CTerrainStreamTest, WhatWasSavedIsTheSourcesFromThenOn)
+{
+	Open(1'000u * MiB);
+	m_stream.WantForEdit(m_user, std::array{ GetBoxAt(Math::Vec2{ -300.0f }, 10.0f) });
 	Wait();
-	EXPECT_TRUE(std::ranges::all_of(changed, [&](uint32_t const node) { return IsTheSame(m_stream.GetField()->GetNode(node), pWhole->GetNode(node)); }));
+
+	STerrainData             data{ MakeHills() };
+	std::vector<STile> const first{ Apply(data, SDab{ .centre = Math::IVec2{ -600 }, .radius = 20, .lift = 500 }) };
+	std::vector<STile> const second{ Apply(data, SDab{ .centre = Math::IVec2{ -590 }, .radius = 20, .lift = 300 }) };
+	m_stream.Take(*m_stream.GetField()->Edit(std::vector<STile>{ first }).value());
+
+	std::shared_ptr<CHeightField const> const pSaved{ m_stream.GetField() };
+	auto const                                pFile{ std::make_shared<CFieldSource>(pWhole->Edit(std::vector<STile>{ first }).value()) };
+
+	// Something is on its way from the old one.
+	m_stream.WantFinest(m_user, std::array{ GetBoxAt(Math::Vec2{ 300.0f }, 60.0f) });
+	m_stream.Update();
+	m_stream.Take(*m_stream.GetField()->Edit(std::vector<STile>{ second }).value());
+
+	ASSERT_TRUE(m_stream.SetSource(pFile, *pSaved).has_value());
+	EXPECT_EQ(m_stream.GetEdited(), m_stream.GetField()->FindUnshared(*pSaved));
+	EXPECT_EQ(m_stream.GetStats().numEdited, m_stream.GetEdited().size());
+
+	Wait();
+	EXPECT_GT(pFile->GetReads().size(), 1u);
+	std::shared_ptr<CHeightField const> const pAll{ ReadMissingGround(*pFile, *m_stream.GetField()).value() };
+	EXPECT_EQ(CountDifferent(*pAll, *pWhole->Edit(std::vector<STile>{ first }).value()->Edit(std::vector<STile>{ second }).value()), 0u);
+
+	m_stream.Take(*pSaved);
+	EXPECT_TRUE(m_stream.GetEdited().empty());
+	EXPECT_FALSE(m_stream.SetSource(std::make_shared<CFieldSource>(MakeField(MakeTerrain(GetHills, std::vector{ STilePlace{ Math::IVec2{ 0 } } }))), *pSaved).has_value()) << "another ground";
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Negative control: SetSource that leaves the families of a ground that was all there as missing.
+TEST_F(CTerrainStreamTest, GroundThatWasAllThereGoesOnceItIsSaved)
+{
+	m_stream.Initialize(pWhole);
+	m_user = m_stream.AddUser();
+	STerrainData data{ MakeHills() };
+	m_stream.Take(*pWhole->Edit(Apply(data, SDab{ .centre = Math::IVec2{ -600 }, .radius = 20, .lift = 500 })).value());
+	EXPECT_EQ(m_stream.GetEdited(), m_stream.GetField()->FindUnshared(*pWhole));
+	EXPECT_FALSE(m_stream.GetEdited().empty());
+
+	auto const pFile{ std::make_shared<CFieldSource>(m_stream.GetField()) };
+	ASSERT_TRUE(m_stream.SetSource(pFile, *m_stream.GetField(), 12u * MiB).has_value());
+	EXPECT_TRUE(m_stream.GetEdited().empty());
+
+	size_t const before{ m_stream.GetStats().numBytes };
+	Look(Math::Vec2{ 0.0f }, 30.0f);
+	EXPECT_TRUE(pFile->GetReads().empty()) << "all of it was there";
+	Look(Math::Vec2{ 300.0f }, 30.0f);
+	EXPECT_LT(m_stream.GetStats().numBytes, before / 2u);
 }
 
 //////////////////////////////////////////////////////////////////////////

@@ -53,6 +53,8 @@ public:
 
 	// A ground of which nothing but this is there yet: WithNodes brings its samples, first those of the coarsest level, which every question needs. Why not, as above.
 	std::expected<void, std::string> Initialize(STerrainIndex const& index);
+	// The same where that is `known`, a ground there is already: its nodes have the editions they have in it.
+	std::expected<void, std::string> Initialize(STerrainIndex const& index, CHeightField const& known);
 
 	// What such an index has to say of this ground.
 	STerrainIndex GetIndex() const;

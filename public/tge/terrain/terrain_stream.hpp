@@ -59,9 +59,11 @@ public:
 	// Whether a family is one that the source could not say anything of.
 	bool IsUnreadable(uint32_t family) const { return !m_families.empty() && m_families[family].isUnreadable; }
 
-	// Makes an Edit of one of its fields the ground, or one from before an Edit: the nodes that are other ground than now. They stay until they are the source's again.
+	// Makes an Edit of one of its fields the ground, or one from before an Edit: the nodes that are other ground than now. They stay from then on, so that it can be taken back.
 	void Take(CHeightField const& edited);
-	// The nodes that are other ground than the source's.
+	// The source is another from now on, which has the ground as `saved` does, one of its fields. Why not, where it does not; it is as before then.
+	std::expected<void, std::string> SetSource(std::shared_ptr<ITerrainSource const> pSource, CHeightField const& saved, size_t mostBytes = DefaultMostBytes);
+	// The nodes that are other ground than the source's, or than it began with where all was there.
 	std::vector<uint32_t> GetEdited() const;
 
 	STerrainStreamStats const& GetStats() const { return m_stats; }
@@ -103,10 +105,12 @@ private:
 		bool     isThere{ false };
 		bool     isBeingRead{ false };
 		bool     isUnreadable{ false };
+		bool     isKept{ false };       // as somebody has edited it
 	};
 
 	std::shared_ptr<SShared>                  m_pShared;    // none where all is there
 	std::shared_ptr<CHeightField const>       m_pField;
+	std::shared_ptr<CHeightField const>       m_pBegun;    // with, where all is there
 	std::map<uint32_t, std::vector<uint32_t>> m_users;      // the families that each wants, each after the one it lies under
 	std::map<uint32_t, std::vector<SNodeAt>>  m_early;      // read before what lies over it, by family
 	std::vector<SFamily>                      m_families;   // by node
@@ -119,6 +123,11 @@ private:
 	Threading::CJobGroup                      m_jobs;
 };
 
+// One that is ended by the last who holds it. A stream of anybody else's is his to end, before it goes.
+std::shared_ptr<CTerrainStream> MakeTerrainStream();
+
 // All of a source's ground, on all cores. Why not, as the source says.
 std::expected<std::shared_ptr<CHeightField const>, std::string> ReadWholeGround(ITerrainSource const& source, bool withFurthest);
+// The field of a stream with what of the source's ground is missing in it, as one that Edit takes.
+std::expected<std::shared_ptr<CHeightField const>, std::string> ReadMissingGround(ITerrainSource const& source, CHeightField const& field);
 } // namespace Tge::Terrain

@@ -1,5 +1,6 @@
 #include <tge/io/write_file_atomically.hpp>
 #include "io/resolve_link.hpp"
+#include "io/windows/write_all.hpp"
 #include <algorithm>
 #include <cstddef>
 #include <cstring>
@@ -60,34 +61,6 @@ HANDLE CreateTemporaryFile(std::filesystem::path const& target, std::error_code&
 	}
 
 	return file;
-}
-
-//////////////////////////////////////////////////////////////////////////
-std::error_code WriteAll(HANDLE file, std::string_view content)
-{
-	std::error_code error{};
-	size_t numWritten{ 0 };
-
-	while (error == std::error_code{} && numWritten < content.size())
-	{
-		DWORD const wanted{ static_cast<DWORD>(std::min<size_t>(content.size() - numWritten, std::numeric_limits<DWORD>::max())) };
-		DWORD count{ 0 };
-
-		if (WriteFile(file, content.data() + numWritten, wanted, &count, nullptr) == 0)
-		{
-			error = GetLastSystemError();
-		}
-		else if (count == 0)
-		{
-			error = std::make_error_code(std::errc::io_error);
-		}
-		else
-		{
-			numWritten += count;
-		}
-	}
-
-	return error;
 }
 
 //////////////////////////////////////////////////////////////////////////

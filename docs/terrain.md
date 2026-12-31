@@ -69,7 +69,10 @@ so nothing has to ask for a hole. `FindHeight` and `Raycast` say how far off the
 once a frame. What is wanted by nobody stays until its room is needed, 256 MiB unless another is given, and goes the longest unwanted first. What is wanted is there even where that is more.
 
 - **A node made of its samples again is the one it was, bit for bit** (`GetSamples`, `MakeNode`): the normals are worked out, of the heights and one more row round them; the gaps and the kinds of all finer ground have to be kept with it, as they go by ground that is not there.
-- **Edited ground stays** (`Take`), as it is nowhere else, until it is the source's again by an undo. An edit needs the ground there round what it changes, up to the coarsest level, and all of the gaps (`isEdited`).
+- **Edited ground stays** (`Take`) for as long as the stream does, saved or taken back too: a history of edits puts single nodes in and out of it, and the ones beside them have to be there for that. An edit needs the ground there round what it changes, up to the coarsest level, and all of the gaps (`isEdited`).
+- **What was saved is the source's from then on** (`SetSource`): its nodes keep the editions they have, so nothing is written anew for it, and what was edited since is an edit still.
+- **Whatever goes over all of a ground reads the rest of it first** (`ReadMissingGround`), and takes as much memory as the ground is large.
+- **A stream that several hold is made by `MakeTerrainStream`**, which ends it with the last of them.
 - What cannot be read is told of once, and stays coarser.
 
 ## Kinds of ground

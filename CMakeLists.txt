@@ -274,6 +274,7 @@ if(CMAKE_SYSTEM_NAME MATCHES "^(Linux|Windows|Emscripten)$")
 			private/io/get_user_folder.cpp
 			private/io/resolve_link.cpp
 			private/io/resolve_link.hpp
+			public/tge/io/append_to_file.hpp
 			public/tge/io/file_reader.hpp
 			public/tge/io/get_file_stamp.hpp
 			public/tge/io/get_user_folder.hpp
@@ -304,10 +305,13 @@ if(CMAKE_SYSTEM_NAME MATCHES "^(Linux|Windows|Emscripten)$")
 	if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
 		target_sources(TgeIO PRIVATE
 			private/io/native/flush_user_folders.cpp
+			private/io/windows/append_to_file.cpp
 			private/io/windows/default_user_folder.cpp
 			private/io/windows/environment_path.cpp
 			private/io/windows/file_reader.cpp
 			private/io/windows/read_whole_file.cpp
+			private/io/windows/write_all.cpp
+			private/io/windows/write_all.hpp
 			private/io/windows/write_file_atomically.cpp
 		)
 	elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -317,18 +321,24 @@ if(CMAKE_SYSTEM_NAME MATCHES "^(Linux|Windows|Emscripten)$")
 			private/io/linux/user_folder_error_category.cpp
 			private/io/linux/user_folder_error_category.hpp
 			private/io/native/flush_user_folders.cpp
+			private/io/posix/append_to_file.cpp
 			private/io/posix/environment_path.cpp
 			private/io/posix/file_reader.cpp
 			private/io/posix/flush_file.hpp
 			private/io/posix/read_whole_file.cpp
+			private/io/posix/write_all.cpp
+			private/io/posix/write_all.hpp
 			private/io/posix/write_file_atomically.cpp
 		)
 	elseif(CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
 		target_sources(TgeIO PRIVATE
+			private/io/posix/append_to_file.cpp
 			private/io/posix/environment_path.cpp
 			private/io/posix/file_reader.cpp
 			private/io/posix/flush_file.hpp
 			private/io/posix/read_whole_file.cpp
+			private/io/posix/write_all.cpp
+			private/io/posix/write_all.hpp
 			private/io/posix/write_file_atomically.cpp
 			private/io/web/default_user_folder.cpp
 			private/io/web/finish_user_folders.hpp

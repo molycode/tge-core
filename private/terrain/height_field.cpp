@@ -759,6 +759,30 @@ std::expected<void, std::string> CHeightField::Initialize(STerrainIndex const& i
 }
 
 //////////////////////////////////////////////////////////////////////////
+std::expected<void, std::string> CHeightField::Initialize(STerrainIndex const& index, CHeightField const& known)
+{
+	return Initialize(index).and_then([this, &known]() -> std::expected<void, std::string>
+	{
+		std::expected<void, std::string> result;
+
+		if (HasSameTiles(known))
+		{
+			for (uint32_t i{ 0u }; i < m_nodes.size(); ++i)
+			{
+				m_nodes[i]->edition = known.m_nodes[i]->edition;
+			}
+		}
+		else
+		{
+			Clear();
+			result = std::unexpected{ "it is cut into other tiles, or has its heights at another scale" };
+		}
+
+		return result;
+	});
+}
+
+//////////////////////////////////////////////////////////////////////////
 STerrainIndex CHeightField::GetIndex() const
 {
 	STerrainIndex index{ .spacing = m_spacing, .heightOffset = m_heightOffset, .heightStep = m_heightStep, .nodes = {} };

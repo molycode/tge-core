@@ -3,6 +3,7 @@
 add_executable(TgeCoreIOTests
 	environment.cpp
 	main.cpp
+	test_append_to_file.cpp
 	test_file_reader.cpp
 	test_get_file_stamp.cpp
 	test_read_whole_file.cpp
