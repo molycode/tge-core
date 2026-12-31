@@ -66,6 +66,33 @@ std::vector<uint32_t> FindFamily(CHeightField const& field, uint32_t const famil
 }
 
 //////////////////////////////////////////////////////////////////////////
+float GetWidth(CHeightField const& field, uint32_t const node)
+{
+	return field.GetSpacing() * static_cast<float>(QuadsPerTile << field.GetNode(node).tile.level);
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Of whatever heights.
+Math::CAABB GetBox(CHeightField const& field, uint32_t const node)
+{
+	float const      width{ GetWidth(field, node) };
+	Math::Vec2 const least{ Math::Vec2{ field.GetNode(node).tile.place } * width };
+
+	return Math::CAABB{ Math::Vec3{ least.x, 0.0f, least.y }, Math::Vec3{ least.x + width, 0.0f, least.y + width } };
+}
+
+//////////////////////////////////////////////////////////////////////////
+bool IsWithin(std::span<Math::CAABB const> const boxes, CHeightField const& field, uint32_t const node, float const round)
+{
+	Math::CAABB const own{ GetBox(field, node) };
+
+	return std::ranges::any_of(boxes, [&own, round](Math::CAABB const& box)
+	{
+		return box.min.x - round <= own.max.x && box.max.x + round >= own.min.x && box.min.z - round <= own.max.z && box.max.z + round >= own.min.z;
+	});
+}
+
+//////////////////////////////////////////////////////////////////////////
 // index: the source's ground without samples.
 std::expected<std::vector<SNodeAt>, std::string> ReadNodes(ITerrainSource const& source, CHeightField const& index, uint32_t const family, bool const withFurthest)
 {
@@ -176,28 +203,14 @@ void CTerrainStream::Want(uint32_t const user, std::span<uint32_t const> const f
 //////////////////////////////////////////////////////////////////////////
 void CTerrainStream::WantFinest(uint32_t const user, std::span<Math::CAABB const> const boxes)
 {
-	std::vector<uint32_t> families;
-	std::vector<uint32_t> open{ FindFamily(*m_pField, InvalidIndex) };
+	Want(user, FindFamiliesIn(boxes, 0));
+}
 
-	for (size_t next{ 0u }; next < open.size() && !boxes.empty() && m_pShared != nullptr; ++next)
-	{
-		SNode const&     node{ m_pField->GetNode(open[next]) };
-		float const      width{ m_pField->GetSpacing() * static_cast<float>(QuadsPerTile << node.tile.level) };
-		Math::Vec2 const least{ Math::Vec2{ node.tile.place } * width };
-
-		bool const isWithin{ std::ranges::any_of(boxes, [&least, width](Math::CAABB const& box)
-		{
-			return box.min.x <= least.x + width && box.max.x >= least.x && box.min.z <= least.y + width && box.max.z >= least.y;
-		}) };
-
-		if (isWithin && !node.isLeaf)
-		{
-			families.emplace_back(open[next]);
-			open.append_range(FindFamily(*m_pField, families.back()));
-		}
-	}
-
-	Want(user, families);
+//////////////////////////////////////////////////////////////////////////
+void CTerrainStream::WantForEdit(uint32_t const user, std::span<Math::CAABB const> const boxes)
+{
+	// From wherever in a tile a box lies that is as far as Edit asks from the whole of it.
+	Want(user, FindFamiliesIn(boxes, CHeightField::NodesRoundAnEdit));
 }
 
 //////////////////////////////////////////////////////////////////////////
@@ -254,9 +267,37 @@ void CTerrainStream::Take(CHeightField const& edited)
 }
 
 //////////////////////////////////////////////////////////////////////////
+std::vector<uint32_t> CTerrainStream::GetEdited() const
+{
+	return (m_pShared != nullptr) ? m_pField->FindUnshared(*m_pShared->pIndex) : std::vector<uint32_t>{};
+}
+
+//////////////////////////////////////////////////////////////////////////
 CTerrainStream::SRead CTerrainStream::ReadFamily(SShared const& shared, uint32_t const family)
 {
 	return SRead{ .family = family, .nodes = ReadNodes(*shared.pSource, *shared.pIndex, family, shared.isEdited) };
+}
+
+//////////////////////////////////////////////////////////////////////////
+// nodesRound: of each level's nodes as many more to every side.
+std::vector<uint32_t> CTerrainStream::FindFamiliesIn(std::span<Math::CAABB const> const boxes, int32_t const nodesRound) const
+{
+	std::vector<uint32_t> families;
+	std::vector<uint32_t> open{ FindFamily(*m_pField, InvalidIndex) };
+
+	for (size_t next{ 0u }; next < open.size(); ++next)
+	{
+		uint32_t const node{ open[next] };
+		float const    round{ static_cast<float>(nodesRound) * 0.5f * GetWidth(*m_pField, node) };
+
+		if (!m_pField->GetNode(node).isLeaf && IsWithin(boxes, *m_pField, node, round))
+		{
+			families.emplace_back(node);
+			open.append_range(FindFamily(*m_pField, node));
+		}
+	}
+
+	return families;
 }
 
 //////////////////////////////////////////////////////////////////////////

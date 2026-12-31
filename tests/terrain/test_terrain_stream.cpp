@@ -217,7 +217,9 @@ TEST_F(CTerrainStreamTest, EditedGroundStaysAndIsTheSourcesAgainOnceTheEditIsTak
 {
 	constexpr size_t Room{ 12u * MiB };
 	Open(Room);
-	Look(Math::Vec2{ -300.0f }, 80.0f);
+	std::array const brush{ GetBoxAt(Math::Vec2{ -300.0f }, 10.0f) };
+	m_stream.WantForEdit(m_user, brush);
+	Wait();
 
 	std::shared_ptr<CHeightField const> const pBefore{ m_stream.GetField() };
 	STerrainData                              data{ MakeHills() };
@@ -252,8 +254,60 @@ TEST_F(CTerrainStreamTest, EditedGroundStaysAndIsTheSourcesAgainOnceTheEditIsTak
 	}
 
 	EXPECT_GT(m_stream.GetField()->FindHeight(Math::Vec2{ -300.0f }).value().error, 0.0f) << "it went like any other";
-	Look(Math::Vec2{ -300.0f }, 80.0f);
+	m_stream.WantForEdit(m_user, brush);
+	Wait();
 	EXPECT_TRUE(std::ranges::all_of(changed, [&](uint32_t const node) { return IsTheSame(m_stream.GetField()->GetNode(node), pWhole->GetNode(node)); }));
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Of tiles of two sizes too, wherever the dab lies in one.
+// Negative controls: WantForEdit with one node round it; Edit that asks for no ground round it, which reads samples that are not there.
+TEST_F(CTerrainStreamTest, AnEditGoesByTheGroundRoundItOrIsRefused)
+{
+	STerrainData data{ MakeHills() };
+
+	// The tiles of a quarter are one of twice the size each.
+	std::erase_if(data.tiles, [](STile const& tile) { return tile.place.x >= 0 && tile.place.y >= 0; });
+
+	for (int32_t i{ 0 }; i < TilesPerSide; ++i)
+	{
+		data.tiles.emplace_back(MakeTile(GetHills, STilePlace{ .place = Math::IVec2{ i % 4, i / 4 }, .level = 1u }));
+	}
+
+	auto const pAll{ MakeField(data) };
+	m_pSource = std::make_shared<CFieldSource>(pAll);
+	ASSERT_TRUE(m_stream.Initialize(m_pSource, 1u, true).has_value());
+	m_user = m_stream.AddUser();
+
+	std::mt19937                           random{ 11u };
+	std::uniform_int_distribution<int32_t> place{ -900, 900 };
+
+	for (uint32_t i{ 0u }; i < 24u; ++i)
+	{
+		STerrainData       dabbed{ data };
+		SDab const         dab{ .centre = Math::IVec2{ place(random), place(random) }, .radius = 6, .lift = 400 };
+		std::vector<STile> tiles{ Apply(dabbed, dab) };
+		Math::CAABB const  box{ GetBoxAt(Math::Vec2{ dab.centre } * Spacing, 3.0f) };
+
+		m_stream.WantFinest(m_user, std::array{ box });
+		Wait();
+		EXPECT_FALSE(m_stream.GetField()->Edit(std::vector<STile>{ tiles }).has_value());
+
+		m_stream.WantForEdit(m_user, std::array{ box });
+		Wait();
+		auto const edited{ m_stream.GetField()->Edit(std::vector<STile>{ tiles }) };
+		ASSERT_TRUE(edited.has_value()) << edited.error();
+
+		auto const pWholeEdited{ pAll->Edit(std::move(tiles)).value() };
+
+		for (uint32_t const node : pWholeEdited->FindUnshared(*pAll))
+		{
+			ASSERT_TRUE(IsTheSame((*edited)->GetNode(node), pWholeEdited->GetNode(node)));
+		}
+
+		m_stream.Want(m_user, {});
+		m_stream.Update();
+	}
 }
 
 //////////////////////////////////////////////////////////////////////////

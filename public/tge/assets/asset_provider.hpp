@@ -13,7 +13,7 @@ namespace Tge
 {
 namespace Terrain
 {
-class CHeightField;
+class CTerrainStream;
 } // namespace Terrain
 
 namespace Assets
@@ -40,8 +40,8 @@ public:
 	// Decoded on the calling thread and not cached: an image is read once by whoever uploads it.
 	virtual std::expected<SImage, EImageError> LoadImage(std::string_view filePath) = 0;
 
-	// Read and worked out on the calling thread, and not cached: a scene has one. Why not, where the file holds no ground.
-	virtual std::expected<std::shared_ptr<Terrain::CHeightField const>, std::string> LoadTerrain(std::string_view filePath)
+	// Its coarsest level read on the calling thread, the rest as its users want it, and not cached: a scene has one. Whoever asks is its owner. Why not, where the file holds no ground.
+	virtual std::expected<std::shared_ptr<Terrain::CTerrainStream>, std::string> OpenTerrain(std::string_view filePath)
 	{
 		return std::unexpected{ "this provider reads no terrain" };
 	}

@@ -1445,6 +1445,45 @@ std::expected<std::shared_ptr<CHeightField const>, std::string> CHeightField::Ed
 }
 
 //////////////////////////////////////////////////////////////////////////
+bool CHeightField::HasGroundRound(uint32_t const leaf) const
+{
+	auto const isThere = [this](uint32_t const level, Math::IVec2 const& place)
+	{
+		uint32_t const node{ FindNode(level, place) };
+
+		return node == InvalidIndex || HasSamples(*m_nodes[node]);
+	};
+
+	auto const isAllThere = [&isThere](uint32_t const level, Math::IVec2 const& least, Math::IVec2 const& most)
+	{
+		bool isAll{ true };
+
+		for (int32_t z{ least.y }; z <= most.y && isAll; ++z)
+		{
+			for (int32_t x{ least.x }; x <= most.x && isAll; ++x)
+			{
+				isAll = isThere(level, Math::IVec2{ x, z });
+			}
+		}
+
+		return isAll;
+	};
+
+	STile const& tile{ m_nodes[leaf]->tile };
+
+	// Tiles of half its size that touch it, whose samples and edges go by its own.
+	bool isThereRound{ tile.level == 0u || isAllThere(tile.level - 1u, 2 * tile.place - 1, 2 * tile.place + 2) };
+
+	for (uint32_t node{ leaf }; node != InvalidIndex && isThereRound; node = m_nodes[node]->parent)
+	{
+		STile const& over{ m_nodes[node]->tile };
+		isThereRound = isAllThere(over.level, over.place - NodesRoundAnEdit, over.place + NodesRoundAnEdit);
+	}
+
+	return isThereRound;
+}
+
+//////////////////////////////////////////////////////////////////////////
 std::expected<void, std::string> CHeightField::Replace(CHeightField const& before, std::vector<STile>& tiles)
 {
 	std::expected<void, std::string> result;
@@ -1487,6 +1526,12 @@ std::expected<void, std::string> CHeightField::Replace(CHeightField const& befor
 	for (STile& tile : tiles)
 	{
 		uint32_t const index{ (tile.level < m_numLevels) ? FindNode(tile.level, tile.place) : InvalidIndex };
+
+		if (index != InvalidIndex && !HasGroundRound(index))
+		{
+			result = std::unexpected{ std::format("the ground round the tile at {}, {} of level {} is not all there", tile.place.x, tile.place.y, tile.level) };
+			break;
+		}
 
 		if (index == InvalidIndex || !m_nodes[index]->isLeaf || isOwn[index] != 0u || !IsWhole(tile))
 		{

@@ -47,6 +47,8 @@ public:
 	void Want(uint32_t user, std::span<uint32_t const> families);
 	// The finest ground there is within these, m from the terrain's origin and whatever their heights.
 	void WantFinest(uint32_t user, std::span<Math::CAABB const> boxes);
+	// The same with all that an Edit of the tiles there goes by.
+	void WantForEdit(uint32_t user, std::span<Math::CAABB const> boxes);
 
 	// Once a frame: takes what has been read, starts what is missing and lets go of what has no room.
 	void Update();
@@ -56,6 +58,8 @@ public:
 
 	// Makes an Edit of one of its fields the ground, or one from before an Edit: the nodes that are other ground than now. They stay until they are the source's again.
 	void Take(CHeightField const& edited);
+	// The nodes that are other ground than the source's.
+	std::vector<uint32_t> GetEdited() const;
 
 	STerrainStreamStats const& GetStats() const { return m_stats; }
 
@@ -79,6 +83,7 @@ private:
 
 	static SRead ReadFamily(SShared const& shared, uint32_t family);
 
+	std::vector<uint32_t> FindFamiliesIn(std::span<Math::CAABB const> boxes, int32_t nodesRound) const;
 	bool IsNodeThere(uint32_t node) const;
 	bool IsMissing(uint32_t family) const;
 	bool MayGo(uint32_t family) const;

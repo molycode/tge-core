@@ -37,6 +37,9 @@ class CHeightField final : SNoCopyNoMove
 {
 public:
 
+	// A changed node's normals go by those beside it, and theirs by the ones beside them.
+	static constexpr int32_t NodesRoundAnEdit{ 2 };
+
 	CHeightField() = default;
 
 	// Why not, where the tiles make no ground: one over another, one beside another of less than half its size, or samples they share
@@ -44,7 +47,8 @@ public:
 	std::expected<void, std::string> Initialize(STerrainData&& data);
 
 	// The ground with these tiles in the place of its own of the same places and sizes, as Initialize would make it of them all. It shares every node
-	// that stays as it is, so the time goes by the tiles, and whoever keeps the one before keeps little. Why not, where they do not fit.
+	// that stays as it is, so the time goes by the tiles, and whoever keeps the one before keeps little. Why not, where they do not fit, or where the ground round them
+	// is not all there: of each level as many nodes as NodesRoundAnEdit to every side.
 	std::expected<std::shared_ptr<CHeightField const>, std::string> Edit(std::vector<STile>&& tiles) const;
 
 	// A ground of which nothing but this is there yet: WithNodes brings its samples, first those of the coarsest level, which every question needs. Why not, as above.
@@ -124,6 +128,7 @@ private:
 	void                             FindBounds();
 
 	// What Edit makes of a copy of the field before.
+	bool                             HasGroundRound(uint32_t leaf) const;
 	std::expected<void, std::string> Replace(CHeightField const& before, std::vector<STile>& tiles);
 	bool                             HasOtherSlopeBeside(CHeightField const& before, uint32_t node, std::span<uint8_t const> isOther) const;
 
