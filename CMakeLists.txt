@@ -264,7 +264,7 @@ endif()
 # TgeIO (STATIC - files, paths, user folders and folder watches)
 # ============================================================================
 if(CMAKE_SYSTEM_NAME MATCHES "^(Linux|Windows|Emscripten)$")
-	# The web has whole-file reads, atomic writes and user folders: nothing built for it uses the rest.
+	# The web has reads of files and of parts of them, atomic writes and user folders: nothing built for it uses the rest.
 	if(CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
 		set(TgeIO_FILES
 			private/io/default_user_folder.hpp
@@ -274,6 +274,7 @@ if(CMAKE_SYSTEM_NAME MATCHES "^(Linux|Windows|Emscripten)$")
 			private/io/get_user_folder.cpp
 			private/io/resolve_link.cpp
 			private/io/resolve_link.hpp
+			public/tge/io/file_reader.hpp
 			public/tge/io/get_file_stamp.hpp
 			public/tge/io/get_user_folder.hpp
 			public/tge/io/read_whole_file.hpp
@@ -305,6 +306,7 @@ if(CMAKE_SYSTEM_NAME MATCHES "^(Linux|Windows|Emscripten)$")
 			private/io/native/flush_user_folders.cpp
 			private/io/windows/default_user_folder.cpp
 			private/io/windows/environment_path.cpp
+			private/io/windows/file_reader.cpp
 			private/io/windows/read_whole_file.cpp
 			private/io/windows/write_file_atomically.cpp
 		)
@@ -316,6 +318,7 @@ if(CMAKE_SYSTEM_NAME MATCHES "^(Linux|Windows|Emscripten)$")
 			private/io/linux/user_folder_error_category.hpp
 			private/io/native/flush_user_folders.cpp
 			private/io/posix/environment_path.cpp
+			private/io/posix/file_reader.cpp
 			private/io/posix/flush_file.hpp
 			private/io/posix/read_whole_file.cpp
 			private/io/posix/write_file_atomically.cpp
@@ -323,6 +326,7 @@ if(CMAKE_SYSTEM_NAME MATCHES "^(Linux|Windows|Emscripten)$")
 	elseif(CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
 		target_sources(TgeIO PRIVATE
 			private/io/posix/environment_path.cpp
+			private/io/posix/file_reader.cpp
 			private/io/posix/flush_file.hpp
 			private/io/posix/read_whole_file.cpp
 			private/io/posix/write_file_atomically.cpp

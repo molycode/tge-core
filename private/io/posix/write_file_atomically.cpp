@@ -60,8 +60,14 @@ mode_t GetFileMode(std::filesystem::path const& path)
 } // namespace
 
 //////////////////////////////////////////////////////////////////////////
-// Written beside the file, flushed, then renamed over it, so neither a crash nor a second writer can tear it.
 std::expected<void, std::error_code> WriteFileAtomically(std::filesystem::path const& path, std::string_view content)
+{
+	return WriteFileAtomically(path, [content](TFileSink const& put) { return put(content); });
+}
+
+//////////////////////////////////////////////////////////////////////////
+// Written beside the file, flushed, then renamed over it, so neither a crash nor a second writer can tear it.
+std::expected<void, std::error_code> WriteFileAtomically(std::filesystem::path const& path, std::function<std::error_code(TFileSink const&)> const& give)
 {
 	std::error_code error{};
 	std::filesystem::path const target{ ResolveLink(path) };
@@ -74,7 +80,7 @@ std::expected<void, std::error_code> WriteFileAtomically(std::filesystem::path c
 		{
 			error = GetLastSystemError();
 		}
-		else if (error = WriteAll(file, content); error == std::error_code{})
+		else if (error = give([file](std::string_view const content) { return WriteAll(file, content); }); error == std::error_code{})
 		{
 			error = FlushFile(file);
 		}
