@@ -31,6 +31,8 @@ bool CRuntime::Initialize(SRunContext const& context)
 	// Initialize logging system first - must happen before any logging
 	Logging::GetLogSystem().Initialize("tge", context.logsDir, context.configDir);
 
+	m_running = true;
+
 	bool initialized{ false };
 
 	for (auto* pModule : context.modules)
@@ -343,5 +345,11 @@ void CRuntime::TerminateModules()
 	}
 
 	m_modules.clear();
+	m_noTick.clear();
+
+	for (std::vector<IModule*>& phaseModules : m_schedule)
+	{
+		phaseModules.clear();
+	}
 }
 } // namespace Tge

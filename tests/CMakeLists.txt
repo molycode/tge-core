@@ -15,6 +15,7 @@ add_subdirectory(unit)
 add_subdirectory(water)
 add_subdirectory(terrain)
 add_subdirectory(zero_workers)
+add_subdirectory(runtime)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
 	add_subdirectory(frame_loop)
