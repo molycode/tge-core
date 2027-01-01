@@ -160,15 +160,28 @@ Math::Vec3 CWaveField::GetDisplacement(Math::Vec2 const& restingPlace, float con
 //////////////////////////////////////////////////////////////////////////
 float CWaveField::FindHeight(Math::Vec2 const& place, TShares const& shares) const
 {
-	// The water that stands at the place rests elsewhere: where its shift ends here.
-	Math::Vec3 displacement{ SumBands(place, shares) };
+	return SumBands(FindRestingPlace(place, shares), shares).y;
+}
+
+//////////////////////////////////////////////////////////////////////////
+Math::Vec2 CWaveField::FindRestingPlace(Math::Vec2 const& place, float const depth) const
+{
+	return FindRestingPlace(place, GetShoal(m_shallows, depth).shares);
+}
+
+//////////////////////////////////////////////////////////////////////////
+Math::Vec2 CWaveField::FindRestingPlace(Math::Vec2 const& place, TShares const& shares) const
+{
+	// From where its shift ends here.
+	Math::Vec2 restingPlace{ place };
 
 	for (uint32_t round = 0u; round < NumSearchRounds; ++round)
 	{
-		displacement = SumBands(place - Math::Vec2{ displacement.x, displacement.z }, shares);
+		Math::Vec3 const displacement{ SumBands(restingPlace, shares) };
+		restingPlace = place - Math::Vec2{ displacement.x, displacement.z };
 	}
 
-	return displacement.y;
+	return restingPlace;
 }
 
 //////////////////////////////////////////////////////////////////////////

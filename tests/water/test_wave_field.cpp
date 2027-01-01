@@ -117,6 +117,26 @@ TEST(WaveField, TheWavesRunWithTheWind)
 	EXPECT_LT(GetMeanSquare(before, after, way), 0.25 * GetMeanSquare(before, after, -way));
 }
 
+// The water at a place moves as it is seen to where it rests. Negative control: the place given back as it is.
+//////////////////////////////////////////////////////////////////////////
+TEST(WaveField, TheWaterAtAPlaceRestsWhereItsShiftBegins)
+{
+	constexpr float Depth{ 3.0f };
+
+	CWaveField field;
+	field.Initialize(SWaves{ .choppiness = 1.0f }, Wind::SWind{ .heading = 0.6f, .speed = 8.0f });
+	field.SetTime(Seconds);
+
+	for (Math::Vec2 const& restingPlace : GetPlaces(100u))
+	{
+		Math::Vec3 const displacement{ field.GetDisplacement(restingPlace, Depth) };
+		Math::Vec2 const found{ field.FindRestingPlace(restingPlace + Math::Vec2{ displacement.x, displacement.z }, Depth) };
+
+		EXPECT_NEAR(found.x, restingPlace.x, 0.02f);
+		EXPECT_NEAR(found.y, restingPlace.y, 0.02f);
+	}
+}
+
 // Negative control: the time wrapped after anything but the loop.
 //////////////////////////////////////////////////////////////////////////
 TEST(WaveField, TheSeaRepeatsAfterItsLoop)

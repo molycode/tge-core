@@ -40,6 +40,9 @@ public:
 	float      GetHeight(Math::Vec2 const& place, float depth) const;
 	Math::Vec3 GetDisplacement(Math::Vec2 const& restingPlace, float depth) const;
 
+	// Where the water rests that stands at a place now. Of two fields a moment apart its displacements differ by the way it went, so it says how fast the water is.
+	Math::Vec2 FindRestingPlace(Math::Vec2 const& place, float depth) const;
+
 private:
 
 	static constexpr uint32_t NumFieldBands{ 3u };
@@ -64,6 +67,7 @@ private:
 	using TShares = std::array<float, NumBands>;
 
 	float      FindHeight(Math::Vec2 const& place, TShares const& shares) const;
+	Math::Vec2 FindRestingPlace(Math::Vec2 const& place, TShares const& shares) const;
 	Math::Vec3 SumBands(Math::Vec2 const& restingPlace, TShares const& shares) const;
 	void Evaluate();
 	void EvaluateBand(uint32_t band);

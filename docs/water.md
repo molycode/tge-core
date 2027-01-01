@@ -66,5 +66,6 @@ R       = 0.043 sqrt(Hs L0)                                     how far waves ru
 height at a place is that of the water whose shift ends there, found in four rounds. Against the waves summed one by one it is within 3 cm at 8 m/s.
 
 - **By a shore, ask with the depth of the water there.** The field knows no ground.
+- **How fast the water is** the displacements of two fields a moment apart say, asked where the water at a place rests (`FindRestingPlace`).
 - **A cubic B-spline reads the grid**, its prefilter multiplied into the spectrum, where it costs nothing. Catmull-Rom was 7 cm off: the shortest waves are three grid places long.
 - A release build on one core of a Ryzen desktop: 0.75 ms for a new time, 0.3 us for a height, 8 ms for a new wind.
