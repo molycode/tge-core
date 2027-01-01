@@ -273,7 +273,11 @@ minimal cycle needs a strongly-connected-components pass rather than Kahn's left
 ## Adjacent, deliberately out of scope: fixed timestep
 
 The engine advances every module by **one variable delta**, clamped once at `MaxFrameDelta{ 0.1f }`
-(`runtime.cpp:97`). There is no fixed-step machinery anywhere.
+(`runtime.cpp:97`). There is no fixed-step machinery in the runtime.
+
+**A module may step inside its own `Update`.** `tge-physics` does: it carries the frame's time over, makes the steps of
+1/60 s that are due, at most six, and shows poses blended between the last two. The schedule knows nothing of it, and it
+settles nothing for the other modules, which go on by the frame.
 
 Multiplayer generally wants deterministic fixed-rate simulation — a server ticking at 20–60 Hz independent of
 any render, and a client running fixed-step prediction alongside a variable-rate render. That changes the
