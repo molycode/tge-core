@@ -68,4 +68,7 @@ height at a place is that of the water whose shift ends there, found in four rou
 - **By a shore, ask with the depth of the water there.** The field knows no ground.
 - **How fast the water is** the displacements of two fields a moment apart say, asked where the water at a place rests (`FindRestingPlace`).
 - **A cubic B-spline reads the grid**, its prefilter multiplied into the spectrum, where it costs nothing. Catmull-Rom was 7 cm off: the shortest waves are three grid places long.
+- **The same on every machine, to the bit**, so that what floats is: its sines and cosines are Core's own (`tge/math/sin_cos.hpp`), and no compiler may draw a product and a sum
+  together (`TGE_CORE_SAME_FLOATS`). With the C library's, half of the heights differed between Linux and the web, by 6 um at most. The spectrum still asks the C library for powers and logarithms, in double
+  precision: of 2.9 million floats made of them none differed between the two. `WaveField.TheSeaIsTheSameOnEveryMachine` holds it, by GCC, Clang and on the web; nobody has run it on Windows.
 - A release build on one core of a Ryzen desktop: 0.75 ms for a new time, 0.3 us for a height, 8 ms for a new wind.

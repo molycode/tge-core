@@ -8,7 +8,9 @@
 #include <tge/wind/wind.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
+#include <cstdint>
 #include <vector>
 
 namespace Tge::Water
@@ -170,6 +172,31 @@ TEST(WaveField, ASmallChangeOfTheWindIsASmallChangeOfTheSea)
 	}
 
 	EXPECT_LT(GetMeanSquare(before, after, Math::Vec2{ 0.0f }), 0.01 * GetMeanSquare(before, calm, Math::Vec2{ 0.0f }));
+}
+
+// What floats has to float the same on every machine. The number is that of GCC, Clang and the web alike: another one is right where the
+// sea was meant to change, and is then the same from all of them.
+// Negative control: std::cos for the cosine of EvaluateBand.
+//////////////////////////////////////////////////////////////////////////
+TEST(WaveField, TheSeaIsTheSameOnEveryMachine)
+{
+	uint64_t   hash{ 0u };
+	CWaveField field;
+
+	field.Initialize(SWaves{ .swell = 0.3f, .seed = 5u }, Wind::SWind{ .heading = 0.6f, .speed = 7.3f });
+
+	for (double const seconds : { 0.0, Seconds, 3600.5 })
+	{
+		field.SetTime(seconds);
+
+		for (Math::Vec2 const& place : GetPlaces(1000u))
+		{
+			hash = hash * 0x100000001B3ull + std::bit_cast<uint32_t>(field.GetHeight(place));
+			hash = hash * 0x100000001B3ull + std::bit_cast<uint32_t>(field.GetHeight(place, 3.0f));
+		}
+	}
+
+	EXPECT_EQ(hash, 0x37D00554175D342Aull);
 }
 
 // Negative control: the spectrum asked at no wind, which divides by it.

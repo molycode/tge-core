@@ -204,6 +204,15 @@ file(GLOB TgeMath_FILES CONFIGURE_DEPENDS
 add_library(TgeMath STATIC ${TgeMath_FILES})
 add_library(Tge::Math ALIAS TgeMath)
 
+# No product drawn together with a sum, which some processors do and some do not: for what has to be the same on every machine, to the bit.
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+	set(TGE_CORE_SAME_FLOATS -ffp-contract=off)
+else()
+	set(TGE_CORE_SAME_FLOATS /fp:precise)
+endif()
+
+set_source_files_properties(private/math/sin_cos.cpp PROPERTIES COMPILE_OPTIONS ${TGE_CORE_SAME_FLOATS})
+
 target_link_libraries(TgeMath
 	PUBLIC Tge::Base
 )
@@ -771,6 +780,8 @@ file(GLOB TgeWater_FILES CONFIGURE_DEPENDS
 
 add_library(TgeWater STATIC ${TgeWater_FILES})
 add_library(Tge::Water ALIAS TgeWater)
+
+target_compile_options(TgeWater PRIVATE ${TGE_CORE_SAME_FLOATS})
 
 target_link_libraries(TgeWater
 	PUBLIC

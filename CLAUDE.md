@@ -15,7 +15,7 @@ All types live under `Tge::` with feature-based sub-namespaces:
 - `Tge::` - GUIDs: 128 bits that name one thing for good, a kind of thing an alias with a tag of its own so that one kind's is not taken for another's (`SGuid<TTag>`, `ToString`, `FromString`, `IsValid`), drawn at random (`GenerateGuid`, version 4) or derived of a name, the same wherever it is asked (`DeriveGuid`, version 5)
 - `Tge::Logging::` - Log system (CLog, CLogSystem, ELogLevel)
 - `Tge::Memory::` - Allocators, tracking (CLinearAllocator, CPoolAllocator, etc.)
-- `Tge::Math::` - GLM wrappers, transforms, intersections (Vec3, Mat4, STransform, SAABB, SFrustum)
+- `Tge::Math::` - GLM wrappers, transforms, intersections (Vec3, Mat4, STransform, SAABB, SFrustum), and a sine and cosine that are the same on every machine (GetSinCos)
 - `Tge::Threading::` - Job system (CJobGroup, CThreadPool, IJob) and an event loop for waiting (CEventLoop)
 - `Tge::IO::` - File, path, directory, binary streams (CFile, CPath, CDirectory); user folders, whole-file reads and atomic writes, a file's stamp, folder watches (GetUserFolder, ReadWholeFile, WriteFileAtomically, GetFileStamp, IsBusy, CDirectoryWatch)
 - `Tge::Process::` - Child processes for Linux and Windows, started and seen to end, and stopped only where started stoppable (CChildProcess, COutputFile, SProcessSpec, SExitStatus, IsRunnable, GetProgramPath)

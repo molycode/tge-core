@@ -3,6 +3,8 @@
 #include "wave_index.hpp"
 #include <tge/assert.hpp>
 #include <tge/math/constants.hpp>
+#include <tge/math/functions.hpp>
+#include <tge/math/sin_cos.hpp>
 #include <tge/water/bands.hpp>
 #include <tge/water/clock.hpp>
 #include <tge/water/spectrum.hpp>
@@ -44,7 +46,7 @@ Math::Vec4 GetSplineWeights(float const fraction)
 //////////////////////////////////////////////////////////////////////////
 float GetSplineShare(int32_t const waveIndex)
 {
-	return (2.0f + std::cos(Math::TwoPi * static_cast<float>(waveIndex) / static_cast<float>(Resolution))) / 3.0f;
+	return (2.0f + Math::GetSinCos(Math::TwoPi * static_cast<float>(waveIndex) / static_cast<float>(Resolution)).cosine) / 3.0f;
 }
 } // namespace
 
@@ -55,8 +57,8 @@ void CWaveField::Initialize(SWaves const& waves, Wind::SWind const& wind)
 
 	for (uint32_t i = 0u; i < Resolution / 2u; ++i)
 	{
-		float const angle{ Math::TwoPi * static_cast<float>(i) / static_cast<float>(Resolution) };
-		m_roots[i] = Math::Vec2{ std::cos(angle), std::sin(angle) };
+		Math::SSinCos const root{ Math::GetSinCos(Math::TwoPi * static_cast<float>(i) / static_cast<float>(Resolution)) };
+		m_roots[i] = Math::Vec2{ root.cosine, root.sine };
 	}
 
 	for (SGrid* const pGrid : { &m_heights, &m_shifts, &m_scratch })
@@ -117,7 +119,7 @@ void CWaveField::SetSea(SWaves const& waves, Wind::SWind const& wind)
 						                               .numTurns          = grid[index].numTurns,
 						                               .amplitude         = gain * Math::Vec2{ grid[index].real, grid[index].imaginary },
 						                               .oppositeAmplitude = gain * Math::Vec2{ grid[opposite].real, grid[opposite].imaginary },
-						                               .direction         = waveVector / std::hypot(waveVector.x, waveVector.y) });
+						                               .direction         = waveVector / Math::Sqrt(waveVector.x * waveVector.x + waveVector.y * waveVector.y) });
 				}
 			}
 		}
@@ -232,11 +234,9 @@ void CWaveField::EvaluateBand(uint32_t const band)
 
 	for (SWavePair const& pair : m_pairs[band])
 	{
-		float const angle{ static_cast<float>(pair.numTurns * m_loopFraction) * (Math::TwoPi * 0x1p-32f) };
-		float const cosine{ std::cos(angle) };
-		float const sine{ std::sin(angle) };
-		float const real{ (pair.amplitude.x + pair.oppositeAmplitude.x) * cosine + (pair.amplitude.y + pair.oppositeAmplitude.y) * sine };
-		float const imaginary{ (pair.amplitude.y - pair.oppositeAmplitude.y) * cosine + (pair.oppositeAmplitude.x - pair.amplitude.x) * sine };
+		Math::SSinCos const turn{ Math::GetSinCos(static_cast<float>(pair.numTurns * m_loopFraction) * (Math::TwoPi * 0x1p-32f)) };
+		float const         real{ (pair.amplitude.x + pair.oppositeAmplitude.x) * turn.cosine + (pair.amplitude.y + pair.oppositeAmplitude.y) * turn.sine };
+		float const         imaginary{ (pair.amplitude.y - pair.oppositeAmplitude.y) * turn.cosine + (pair.oppositeAmplitude.x - pair.amplitude.x) * turn.sine };
 
 		m_heights.real[pair.index]         = real;
 		m_heights.imaginary[pair.index]    = imaginary;
