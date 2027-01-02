@@ -18,6 +18,7 @@ CThreadPool* gThreadPool = nullptr;
 //////////////////////////////////////////////////////////////////////////
 CThreadPool::CThreadPool(size_t numThreads)
 	: m_numThreads(numThreads)
+	, m_sleepers(numThreads)
 {
 	m_threads.reserve(numThreads);
 
@@ -38,13 +39,10 @@ void CThreadPool::Execute(std::function<void()> work, EJobPriority priority)
 {
 	if (work)
 	{
-		{
-			std::lock_guard<std::mutex> lock(m_queueMutex);
-			m_workQueue.push(SWorkItem{std::move(work), priority, m_nextSequence});
-			++m_nextSequence;
-		}
-
-		m_condition.notify_one();
+		std::unique_lock<std::mutex> lock(m_queueMutex);
+		m_workQueue.push(SWorkItem{std::move(work), priority, m_nextSequence});
+		++m_nextSequence;
+		m_sleepers.WakeLatest(lock);
 	}
 }
 
@@ -54,9 +52,8 @@ void CThreadPool::Terminate()
 	{
 		std::lock_guard<std::mutex> lock(m_queueMutex);
 		m_shouldTerminate.store(true, std::memory_order_relaxed);
+		m_sleepers.WakeAll();
 	}
-
-	m_condition.notify_all();
 
 	for (std::thread& thread : m_threads)
 	{
@@ -123,10 +120,11 @@ void CThreadPool::WorkerThread(size_t threadIndex)
 				Memory::Internal::BeginIdle();
 			}
 
-			m_condition.wait(lock, [this]()
+			// Another worker may have taken by now what this one was woken for.
+			while (!m_shouldTerminate.load() && m_workQueue.empty())
 			{
-				return m_shouldTerminate.load() || !m_workQueue.empty();
-			});
+				m_sleepers.Sleep(threadIndex, lock);
+			}
 
 			if (m_shouldTerminate.load() && m_workQueue.empty())
 			{

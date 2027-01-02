@@ -1,12 +1,12 @@
 #pragma once
 
+#include "sleepers.hpp"
 #include <tge/non_copyable.hpp>
 #include <tge/threading/job.hpp>
 #include <vector>
 #include <queue>
 #include <thread>
 #include <mutex>
-#include <condition_variable>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -53,7 +53,7 @@ private:
 	std::priority_queue<SWorkItem> m_workQueue;
 	uint64_t m_nextSequence = 0;
 	std::mutex m_queueMutex;
-	std::condition_variable m_condition;
+	CSleepers m_sleepers;
 	std::atomic<bool> m_shouldTerminate{false};
 };
 

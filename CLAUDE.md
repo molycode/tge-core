@@ -169,7 +169,7 @@ which chain-loads emsdk's toolchain from `TGE_EMSDK_PATH` (or `EMSDK`); a user p
   renames it fails `TgeCoreUserFolders*`.
 - **The suites run under Node** (`node <suite>.js`, or ctest through Emscripten's emulator), against a googletest
   built with the same toolchain and thread setting. Threadless: Unit 109 (the six tests that start threads and the four of
-  the native frame loop have files of their own), ZeroWorker 3 and IO 21; threaded: Unit 115, Threading 16 (no event loop
+  the native frame loop have files of their own), ZeroWorker 3 and IO 21; threaded: Unit 115, Threading 19 (no event loop
   tests), ZeroWorker 3 and IO 21.
 - **`tests/frame_loop` and `tests/user_folders` are programs, not suites**: a browser's frames come once `main` has returned,
   so the exit status is the result. The second runs again and again over one store, each run a page load, against an

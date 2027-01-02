@@ -5,6 +5,8 @@ add_executable(TgeCoreThreadingTests
 	main.cpp
 	test_job_group.cpp
 	test_parallel_for.cpp
+	test_sleepers.cpp
+	test_thread_pool.cpp
 )
 
 # The web builds no event loop: nothing there waits on sockets.
@@ -21,6 +23,11 @@ target_link_libraries(TgeCoreThreadingTests
 	PRIVATE
 		GTest::gtest
 		Tge::Core
+)
+
+# Which worker is woken is the pool's own affair; reaching in beats widening a public header.
+target_include_directories(TgeCoreThreadingTests
+	PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../private/threading
 )
 
 add_test(NAME TgeCoreThreadingTests COMMAND TgeCoreThreadingTests)
