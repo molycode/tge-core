@@ -31,6 +31,15 @@ constexpr uint32_t GetOpposite(uint32_t const index)
 	return (Resolution - index) % Resolution;
 }
 
+// Without the call that std::floor is where the processor may be an old one.
+//////////////////////////////////////////////////////////////////////////
+int32_t FindFloor(float const a)
+{
+	int32_t const towardsZero{ static_cast<int32_t>(a) };
+
+	return towardsZero - static_cast<int32_t>(static_cast<float>(towardsZero) > a);
+}
+
 // The cubic B-spline's weights of the four places round a fraction between the middle two.
 //////////////////////////////////////////////////////////////////////////
 Math::Vec4 GetSplineWeights(float const fraction)
@@ -39,7 +48,7 @@ Math::Vec4 GetSplineWeights(float const fraction)
 	float const squared{ fraction * fraction };
 	float const cubed{ squared * fraction };
 
-	return Math::Vec4{ rest * rest * rest, 3.0f * cubed - 6.0f * squared + 4.0f, -3.0f * cubed + 3.0f * squared + 3.0f * fraction + 1.0f, cubed } / 6.0f;
+	return Math::Vec4{ rest * rest * rest, 3.0f * cubed - 6.0f * squared + 4.0f, -3.0f * cubed + 3.0f * squared + 3.0f * fraction + 1.0f, cubed } * (1.0f / 6.0f);
 }
 
 // What the spline leaves of a wave at the places themselves. Divided out of the spectrum, it makes the spline run through them.
@@ -67,7 +76,7 @@ void CWaveField::Initialize(SWaves const& waves, Wind::SWind const& wind)
 		pGrid->imaginary.resize(NumPlaces);
 	}
 
-	for (std::vector<Math::Vec3>& spline : m_splines)
+	for (std::vector<Math::Vec4>& spline : m_splines)
 	{
 		spline.resize(NumPlaces);
 	}
@@ -144,19 +153,19 @@ float CWaveField::GetHeight(Math::Vec2 const& place) const
 //////////////////////////////////////////////////////////////////////////
 float CWaveField::GetHeight(Math::Vec2 const& place, float const depth) const
 {
-	return FindHeight(place, GetShoal(m_shallows, depth).shares);
+	return FindHeight(place, GetShoal(depth).shares);
 }
 
 //////////////////////////////////////////////////////////////////////////
 Math::Vec3 CWaveField::GetDisplacement(Math::Vec2 const& restingPlace) const
 {
-	return SumBands(restingPlace, Whole);
+	return Math::Vec3{ SumBands(restingPlace, Whole) };
 }
 
 //////////////////////////////////////////////////////////////////////////
 Math::Vec3 CWaveField::GetDisplacement(Math::Vec2 const& restingPlace, float const depth) const
 {
-	return SumBands(restingPlace, GetShoal(m_shallows, depth).shares);
+	return Math::Vec3{ SumBands(restingPlace, GetShoal(depth).shares) };
 }
 
 //////////////////////////////////////////////////////////////////////////
@@ -168,7 +177,7 @@ float CWaveField::FindHeight(Math::Vec2 const& place, TShares const& shares) con
 //////////////////////////////////////////////////////////////////////////
 Math::Vec2 CWaveField::FindRestingPlace(Math::Vec2 const& place, float const depth) const
 {
-	return FindRestingPlace(place, GetShoal(m_shallows, depth).shares);
+	return FindRestingPlace(place, GetShoal(depth).shares);
 }
 
 //////////////////////////////////////////////////////////////////////////
@@ -179,7 +188,7 @@ Math::Vec2 CWaveField::FindRestingPlace(Math::Vec2 const& place, TShares const& 
 
 	for (uint32_t round = 0u; round < NumSearchRounds; ++round)
 	{
-		Math::Vec3 const displacement{ SumBands(restingPlace, shares) };
+		Math::Vec4 const displacement{ SumBands(restingPlace, shares) };
 		restingPlace = place - Math::Vec2{ displacement.x, displacement.z };
 	}
 
@@ -187,31 +196,39 @@ Math::Vec2 CWaveField::FindRestingPlace(Math::Vec2 const& place, TShares const& 
 }
 
 //////////////////////////////////////////////////////////////////////////
-Math::Vec3 CWaveField::SumBands(Math::Vec2 const& restingPlace, TShares const& shares) const
+Math::Vec4 CWaveField::SumBands(Math::Vec2 const& restingPlace, TShares const& shares) const
 {
 	TGE_ASSERT(!m_roots.empty(), "A sea asked before Initialize");
 
-	Math::Vec3 sum{ 0.0f };
+	// The fourth is of no use but that a compiler takes all four at once: of three it makes a pair and one by itself.
+	std::array<float, 4> sum{};
 
 	for (uint32_t band = 0u; band < NumFieldBands; ++band)
 	{
 		Math::Vec2 const  position{ restingPlace * (static_cast<float>(Resolution) / BandSizes[band]) };
-		Math::Vec2 const  corner{ std::floor(position.x), std::floor(position.y) };
-		Math::Vec4 const  weightsX{ GetSplineWeights(position.x - corner.x) };
-		Math::Vec4 const  weightsZ{ GetSplineWeights(position.y - corner.y) };
-		Math::UVec2 const first{ Math::IVec2{ corner } - 1 };  // wraps below 0, as the patch does: its size divides 2^32
+		Math::IVec2 const corner{ FindFloor(position.x), FindFloor(position.y) };
+		Math::Vec4 const  weightsX{ GetSplineWeights(position.x - static_cast<float>(corner.x)) };
+		Math::Vec4 const  weightsZ{ shares[band] * GetSplineWeights(position.y - static_cast<float>(corner.y)) };
+		Math::UVec2 const first{ corner - 1 };  // wraps below 0, as the patch does: its size divides 2^32
 
+		// Each row by itself: in one sum of all, each term would wait for the one before.
 		for (uint32_t row = 0u; row < 4u; ++row)
 		{
-			for (uint32_t column = 0u; column < 4u; ++column)
+			Math::Vec4 const* const pRow{ &m_splines[band][static_cast<size_t>((first.y + row) % Resolution) * Resolution] };
+			float const* const      pA{ &pRow[first.x % Resolution].x };
+			float const* const      pB{ &pRow[(first.x + 1u) % Resolution].x };
+			float const* const      pC{ &pRow[(first.x + 2u) % Resolution].x };
+			float const* const      pD{ &pRow[(first.x + 3u) % Resolution].x };
+			float const             weightZ{ weightsZ[row] };
+
+			for (uint32_t i = 0u; i < 4u; ++i)
 			{
-				uint32_t const index{ (first.y + row) % Resolution * Resolution + (first.x + column) % Resolution };
-				sum += shares[band] * weightsZ[row] * weightsX[column] * m_splines[band][index];
+				sum[i] += weightZ * ((weightsX.x * pA[i] + weightsX.y * pB[i]) + (weightsX.z * pC[i] + weightsX.w * pD[i]));
 			}
 		}
 	}
 
-	return sum;
+	return Math::Vec4{ sum[0], sum[1], sum[2], sum[3] };
 }
 
 //////////////////////////////////////////////////////////////////////////
@@ -257,7 +274,7 @@ void CWaveField::EvaluateBand(uint32_t const band)
 
 	for (uint32_t i = 0u; i < NumPlaces; ++i)
 	{
-		m_splines[band][i] = Math::Vec3{ m_shifts.real[i], m_heights.real[i], m_shifts.imaginary[i] };
+		m_splines[band][i] = Math::Vec4{ m_shifts.real[i], m_heights.real[i], m_shifts.imaginary[i], 0.0f };
 	}
 }
 

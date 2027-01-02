@@ -43,6 +43,11 @@ public:
 	// Where the water rests that stands at a place now. Of two fields a moment apart its displacements differ by the way it went, so it says how fast the water is.
 	Math::Vec2 FindRestingPlace(Math::Vec2 const& place, float depth) const;
 
+	// What the depth there leaves of the waves, for who asks several things of one place.
+	SShoal     GetShoal(float const depth) const { return Water::GetShoal(m_shallows, depth); }
+	Math::Vec3 GetDisplacement(Math::Vec2 const& restingPlace, SShoal const& shoal) const { return Math::Vec3{ SumBands(restingPlace, shoal.shares) }; }
+	Math::Vec2 FindRestingPlace(Math::Vec2 const& place, SShoal const& shoal) const { return FindRestingPlace(place, shoal.shares); }
+
 private:
 
 	static constexpr uint32_t NumFieldBands{ 3u };
@@ -68,14 +73,14 @@ private:
 
 	float      FindHeight(Math::Vec2 const& place, TShares const& shares) const;
 	Math::Vec2 FindRestingPlace(Math::Vec2 const& place, TShares const& shares) const;
-	Math::Vec3 SumBands(Math::Vec2 const& restingPlace, TShares const& shares) const;
+	Math::Vec4 SumBands(Math::Vec2 const& restingPlace, TShares const& shares) const;
 	void Evaluate();
 	void EvaluateBand(uint32_t band);
 	void Transform(SGrid& grid);
 	void TransformRows(SGrid& grid);
 
 	std::array<std::vector<SWavePair>, NumFieldBands>  m_pairs;
-	std::array<std::vector<Math::Vec3>, NumFieldBands> m_splines;  // of the displacement, a cubic B-spline's coefficients
+	std::array<std::vector<Math::Vec4>, NumFieldBands> m_splines;  // of the displacement, a cubic B-spline's coefficients, and a fourth number so that a place is one load
 	std::vector<Math::Vec2>                            m_roots;
 	SGrid                                              m_heights;
 	SGrid                                              m_shifts;

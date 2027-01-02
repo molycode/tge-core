@@ -196,7 +196,7 @@ TEST(WaveField, TheSeaIsTheSameOnEveryMachine)
 		}
 	}
 
-	EXPECT_EQ(hash, 0x37D00554175D342Aull);
+	EXPECT_EQ(hash, 0x12D904F1ECB51BA5ull);
 }
 
 // Negative control: the spectrum asked at no wind, which divides by it.
