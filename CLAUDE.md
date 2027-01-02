@@ -28,7 +28,7 @@ All types live under `Tge::` with feature-based sub-namespaces:
 - `Tge::Probe::` - Probe-adjustment vocabulary (SAdjustmentVolume)
 - `Tge::Particles::` - Particle-emitter vocabulary (SEmitter)
 - `Tge::Wind::` - The world's wind, one for everything that moves in it: what it is, and how it blows at a place and a time (SWind, CWindClock, SWindMoment, GetVelocity)
-- `Tge::Water::` - A sea's waves: what they are made of, their spectrum as a renderer transforms it, and their height at a place without one (SWaves, BuildBand, CWaveField)
+- `Tge::Water::` - A sea's waves: what they are made of, their spectrum as a renderer transforms it, and their height at a place without one, at one time or from step to step (SWaves, BuildBand, CWaveField, CWaveMotion)
 - `Tge::Terrain::` - A terrain's ground: its tiles as a file has them, the coarser levels made of them, its height at a place and where a ray meets it (STerrainData, CHeightField)
 - `Tge::Exposure::` - Exposure-curve vocabulary (CExposureCurve)
 - `Tge::Surface::` - Native-window vocabulary (SNativeWindow, EWindowSystem)

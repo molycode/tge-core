@@ -10,6 +10,7 @@ both read one table.
 | `GetLoopFraction` | a time as 2^-32 of the loop. A wave's turns times that, wrapped at 32 bits, is its phase, exact however long a game runs |
 | `DescribeShallows` | what each depth of water leaves of the waves, and how many of them break |
 | `CWaveField` | the height at a place, on the CPU |
+| `CWaveMotion` | the same with the water's speed, for who goes on in equal steps: the next step's waves are made ahead by a job, so that it waits microseconds for them and not most of a millisecond |
 
 ## The bands
 
@@ -67,6 +68,8 @@ height at a place is that of the water whose shift ends there, found in four rou
 
 - **By a shore, ask with the depth of the water there.** The field knows no ground.
 - **How fast the water is** the displacements of two fields a moment apart say, asked where the water at a place rests (`FindRestingPlace`).
+- **`CWaveMotion` does both for who goes on in equal steps**, such as a physics world. It holds the waves of three steps and has the next ones made by a job while the step that now is goes on, so a step waits some
+  microseconds for them in place of 0.8 ms. If the job has not run yet the step makes them itself, and if the time jumps all are made anew: the numbers are the same either way, and the same as those of a `CWaveField`.
 - **A cubic B-spline reads the grid**, its prefilter multiplied into the spectrum, where it costs nothing. Catmull-Rom was 7 cm off: the shortest waves are three grid places long.
 - **The same on every machine, to the bit**, so that what floats is: its sines and cosines are Core's own (`tge/math/sin_cos.hpp`), and no compiler may draw a product and a sum
   together (`TGE_CORE_SAME_FLOATS`). With the C library's, half of the heights differed between Linux and the web, by 6 um at most. The spectrum still asks the C library for powers and logarithms, in double

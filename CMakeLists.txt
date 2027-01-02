@@ -787,6 +787,7 @@ target_link_libraries(TgeWater
 	PUBLIC
 		Tge::Math
 		Tge::Reflection
+		Tge::Threading
 		Tge::Wind
 )
 
